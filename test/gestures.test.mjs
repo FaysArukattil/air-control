@@ -29,6 +29,8 @@ function hand({ cx = 0.5, cy = 0.6, index = 'ext', middle = 'ext', ring = 'ext',
     lm[4] = P(lm[8].x - 0.025, lm[8].y);              // ~0.25 palm lengths (slightly close, NOT touching)
   } else if (pinch === 'middle') {
     lm[4] = P(lm[12].x + 0.008, lm[12].y + 0.008);
+  } else if (pinch === 'ring') {
+    lm[4] = P(lm[16].x + 0.008, lm[16].y + 0.008);
   } else if (pinch === 'pinky') {
     lm[4] = P(lm[20].x + 0.008, lm[20].y + 0.008);
   } else {
@@ -299,6 +301,86 @@ const types = (ev) => ev.filter(e => e.type !== 'move').map(e => e.type).join(',
   r.wait(300, hand(C));
   r.wait(300, hand({ ...C, fist: true, pinch: true }));
   ok(types(r.events) === '', 'fist (thumb on fingers) is not a click');
+}
+
+// ---- Reels: index + middle up, ring + pinky curled, tilt index vs middle ----
+// idxLift: raises the INDEX fingertip relative to the middle (palm lengths ~0.10 here)
+const posed = (o = {}) => {
+  const { idxLift = 0, ...rest } = o;
+  const lm = hand({ ...C, ring: 'curl', pinky: 'curl', ...rest });
+  for (const i of [6, 7, 8]) lm[i] = { x: lm[i].x, y: lm[i].y - idxLift * (i === 8 ? 1 : (i - 5) / 3) };
+  return lm;
+};
+const reels = (ev) => ev.filter(e => e.type === 'reel');
+
+// 18b. Hold the pose: no reel; tilt index UP => previous; back to neutral; tilt DOWN => next
+{
+  const r = run();
+  r.wait(400, hand(C));
+  const n = count(r.events, 'move');
+  r.wait(600, posed());
+  ok(r.info().mode === 'reel', 'index+middle up with ring+pinky curled enters reel mode');
+  ok(reels(r.events).length === 0, 'holding the pose steady fires nothing');
+  r.wait(400, posed({ idxLift: 0.02 }));                     // 0.2 palm lengths: well past threshold
+  ok(reels(r.events).length === 1 && reels(r.events)[0].dir === 'prev', 'index tilted up => one PREVIOUS reel');
+  r.wait(600, posed({ idxLift: 0.02 }));
+  ok(reels(r.events).length === 1, 'holding the tilt does not repeat');
+  r.wait(300, posed());                                      // neutral again
+  r.wait(300, posed({ idxLift: -0.02 }));                    // index tilted down
+  const all = reels(r.events);
+  ok(all.length === 2 && all[1].dir === 'next', 'index tilted down => one NEXT reel');
+  ok(count(r.events, 'move') === n && count(r.events, 'down') === 0 && count(r.events, 'scroll') === 0 && count(r.events, 'rclick') === 0,
+    'reel gesture never moves the cursor, clicks or scrolls');
+}
+
+// 18c. Cooldown: rapid back-and-forth wiggle gives at most one reel per cooldown
+{
+  const r = run();
+  r.wait(400, hand(C));
+  r.wait(600, posed());
+  for (let k = 0; k < 20; k++) r.wait(80, posed({ idxLift: k % 2 ? -0.02 : 0.02 }));
+  ok(reels(r.events).length <= 3, `rapid wiggle is rate-limited (${reels(r.events).length} reels in ~1.6 s)`);
+}
+
+// 18d. Moving the hand while posed keeps the cursor still; a small natural wobble never fires
+{
+  const r = run();
+  r.wait(400, hand(C));
+  r.wait(600, posed());
+  const n = count(r.events, 'move');
+  for (let k = 1; k <= 40; k++) r.step(posed({ cx: C.cx - k * 0.003 }));
+  ok(count(r.events, 'move') === n, 'moving the hand in reel pose does not move the pointer');
+  for (let k = 0; k < 120; k++) r.step(posed({ idxLift: Math.sin(k * 0.9) * 0.004 }));   // 0.04 palm lengths wobble
+  ok(reels(r.events).length === 0, 'small finger wobble does not fire a reel');
+}
+
+// 18e. Other gestures never produce reels
+{
+  const r = run();
+  r.wait(400, hand(C));
+  const poses = [
+    hand(C), hand({ ...C, index: 'ext', middle: 'curl', ring: 'curl', pinky: 'curl' }),      // open hand, pointing
+    hand({ ...C, fist: true }), hand({ ...C, pinch: true }), hand({ ...C, pinch: 'middle' }), hand({ ...C, pinch: 'pinky' }),
+  ];
+  for (const p of poses) { r.wait(500, p); for (let k = 1; k <= 20; k++) r.step(p.map(q => ({ x: q.x, y: q.y - k * 0.004 }))); r.wait(150, hand(C)); }
+  ok(reels(r.events).length === 0, 'open hand / pointing / fist / index, middle, pinky pinches never trigger reels');
+}
+
+// 18f. Thumb tucked on ring/pinky (classic peace sign) is NOT mistaken for a pinch/scroll
+{
+  const r = run();
+  r.wait(400, hand(C));
+  r.wait(800, posed({ pinch: 'ring' }));
+  for (let k = 1; k <= 30; k++) r.step(posed({ cy: C.cy + k * 0.004, pinch: 'ring' }));
+  ok(count(r.events, 'scroll') === 0 && count(r.events, 'down') === 0 && count(r.events, 'rclick') === 0, 'peace sign with thumb on ring/pinky does not scroll or click');
+}
+
+// 18g. Entering the pose with the index already tilted does not fire (baseline is learned first)
+{
+  const r = run();
+  r.wait(400, hand(C));
+  r.wait(800, posed({ idxLift: 0.02 }));
+  ok(reels(r.events).length === 0, 'forming the pose already tilted fires nothing');
 }
 
 console.log(failures ? `\n${failures} FAILED` : '\nall passed');

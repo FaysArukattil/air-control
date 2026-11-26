@@ -7,6 +7,7 @@ const path = require('node:path');
 let nut = null;
 let libnut = null;                   // raw native lib, used for real drag events while the button is held
 let isDown = false;
+let reelMode = 'keys';               // 'keys' (Up/Down arrow) | 'wheel' (mouse wheel)
 // loaded lazily so the UI still opens if the native module is missing
 let win = null;
 let screenSize = { w: 1920, h: 1080 };
@@ -83,6 +84,14 @@ async function perform(ev) {
     case 'up': isDown = false; return mouse.releaseButton(Button.LEFT);
     case 'click': return mouse.click(Button.LEFT);
     case 'rclick': return mouse.click(Button.RIGHT);
+    case 'reel': {
+      const next = ev.dir === 'next';
+      if (reelMode === 'wheel') return next ? mouse.scrollDown(15) : mouse.scrollUp(15);
+      const { keyboard, Key } = nut;
+      const key = next ? Key.Down : Key.Up;
+      await keyboard.pressKey(key);
+      return keyboard.releaseKey(key);
+    }
     case 'scroll': return ev.amount > 0 ? mouse.scrollDown(ev.amount) : mouse.scrollUp(-ev.amount);
   }
 }
@@ -129,6 +138,7 @@ async function createWindow() {
 }
 
 ipcMain.on('input', (_e, ev) => inject(ev));
+ipcMain.on('reel-mode', (_e, m) => { reelMode = m === 'wheel' ? 'wheel' : 'keys'; });
 ipcMain.on('pin', (_e, v) => win && win.setAlwaysOnTop(!!v, 'floating'));
 
 app.whenReady().then(createWindow);

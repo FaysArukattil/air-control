@@ -11,6 +11,8 @@
 //   LEFT      thumb + INDEX pinch  -> mouse DOWN, release -> UP (quick = click, hold + move = drag)
 //   RIGHT     thumb + MIDDLE pinch, quick tap -> right click
 //   SCROLL    thumb + PINKY pinch, hold, move hand up/down -> scroll
+//   REELS     index + middle up (ring + pinky curled), hold the pose, then TILT the index finger
+//             up past the middle = previous reel, down below the middle = next reel
 //
 // The cursor freezes as your fingers close, so a pinch never nudges the pointer.
 //
@@ -41,6 +43,13 @@ export const DEFAULTS = {
   dragStartPx: 35,         // while held, hand must move this far before the cursor starts dragging
   rightClickMaxMs: 900,    // thumb+middle held longer than this cancels (no right click)
   scrollStepPx: 45,        // hand travel (screen px) per scroll notch
+  // reels pose: index + middle extended, ring + pinky curled
+  reelExtend: 1.45,        // index/middle tip distance / knuckle distance from wrist must exceed this
+  reelCurl: 1.25,          // ring/pinky must be below this
+  reelArmMs: 250,          // pose must be held this long (and is measured as the neutral baseline)
+  reelTilt: 0.12,          // index-vs-middle tip shift (in palm lengths) from baseline that fires a reel
+  reelCooldownMs: 700,     // minimum gap between reels
+  reelDropMs: 150,         // pose may flicker this long without resetting
   // fist (clutch): finger tip distance / knuckle distance from the wrist
   fistEnter: 1.10,         // all four fingers below this = fist
   fistExit: 1.30,          // index or middle above this = hand open again
@@ -111,6 +120,12 @@ export class GestureEngine {
     this.pressPos = null;
     this.pressT = 0;
     this.scrollRef = 0;
+    this.reelSince = 0;              // when the reel pose started (0 = not posing)
+    this.reelLastSeen = 0;
+    this.reelBase = null;            // neutral index-vs-middle offset measured while arming
+    this.reelLatched = false;        // fired; must return near baseline before the next reel
+    this.reelLastFire = -1e9;
+    this.reelTiltNow = 0;
     this.candKind = null;
     this.pinchFrames = 0;
     this.openFrames = 0;
@@ -207,6 +222,39 @@ export class GestureEngine {
       y: this.fy.filter(ny * this.screen.h, ts),
     };
 
+    // ---- reels pose: index + middle up, ring + pinky curled, thumb not pinching them ----
+    const upAxis = { x: (lm[9].x - lm[0].x) * aspect, y: lm[9].y - lm[0].y };
+    const axLen = Math.max(Math.hypot(upAxis.x, upAxis.y), 1e-4);
+    // + when the INDEX tip sits further along the hand's own axis than the MIDDLE tip (tilt-proof)
+    const tipGap = (((lm[8].x - lm[12].x) * aspect) * upAxis.x + (lm[8].y - lm[12].y) * upAxis.y) / axLen / hs;
+    const reelPoseRaw = !this.pinched && ratios[0] > o.reelExtend && ratios[1] > o.reelExtend &&
+      ratios[2] < o.reelCurl && ratios[3] < o.reelCurl && Math.min(dI, dM) > 0.45;
+    if (reelPoseRaw) {
+      if (!this.reelSince) { this.reelSince = t; this.reelBase = tipGap; this.reelLatched = false; }
+      this.reelLastSeen = t;
+    } else if (this.reelSince && t - this.reelLastSeen > o.reelDropMs) {
+      this.reelSince = 0; this.reelBase = null; this.reelLatched = false;
+    }
+    const reelPose = this.reelSince > 0;
+    this.reelTiltNow = 0;
+    if (reelPose && reelPoseRaw) {
+      const armed = t - this.reelSince >= o.reelArmMs;
+      if (!armed) {
+        this.reelBase += (tipGap - this.reelBase) * 0.35;            // learn this hand's neutral offset
+      } else {
+        const tilt = tipGap - this.reelBase;
+        this.reelTiltNow = tilt / o.reelTilt;
+        if (this.reelLatched) {
+          if (Math.abs(tilt) < o.reelTilt * 0.5) this.reelLatched = false;   // back to neutral
+        } else if (Math.abs(tilt) >= o.reelTilt && t - this.reelLastFire >= o.reelCooldownMs) {
+          this.reelLatched = true; this.reelLastFire = t;
+          this.emit({ type: 'reel', dir: tilt > 0 ? 'prev' : 'next' });     // index up = prev, down = next
+        } else if (Math.abs(tilt) < o.reelTilt * 0.5) {
+          this.reelBase += tilt * 0.02;                                       // follow slow drift only
+        }
+      }
+    }
+
     // ---- clutch (fist) ----
     if (!this.fist) {
       this.fistFrames = (!this.pinched && curledAll) ? this.fistFrames + 1 : 0;
@@ -237,7 +285,7 @@ export class GestureEngine {
       let kind = 'left', best = dI;                       // index wins unless another clearly beats it
       if (dM + o.pinchMargin < best) { kind = 'right'; best = dM; }
       if (dP + o.pinchMargin < best) { kind = 'scroll'; best = dP; }
-      const blocked = this.fist || curledAll;             // a fist is not a pinch
+      const blocked = this.fist || curledAll || reelPose || reelPoseRaw;   // a fist / the reel pose (thumb tucked on ring+pinky) is not a pinch
       if (!blocked && best < closeThr) {
         this.pinchFrames = kind === this.candKind ? this.pinchFrames + 1 : 1;
         this.candKind = kind;
@@ -271,16 +319,18 @@ export class GestureEngine {
 
     // ---- move ----
     const approaching = Math.min(dI, dM) < freezeThr;
-    const frozen = this.fist || (!this.dragging && (this.pinched || approaching || t < this.freezeUntil));
+    if (reelPose) this.freezeUntil = t + o.freezeMs;
+    const frozen = this.fist || reelPose || (!this.dragging && (this.pinched || approaching || t < this.freezeUntil));
     if (frozen) this._rebase();
     else this._follow({ x: this.pos.x + this.off.x, y: this.pos.y + this.off.y });
 
     const mode = this.fist ? 'clutch'
+      : reelPose ? (t - this.reelLastFire < 450 ? 'reelDone' : 'reel')
       : this.dragging ? 'drag'
         : this.kind === 'left' ? 'hold'
           : this.kind === 'right' ? 'rhold'
             : this.kind === 'scroll' ? 'scroll'
               : frozen ? 'pinch' : 'point';
-    return this._info(mode, { present: true, pinchD: dI, anchor: 'palm', anchorPt });
+    return this._info(mode, { present: true, pinchD: dI, anchor: 'palm', anchorPt, tilt: this.reelTiltNow });
   }
 }

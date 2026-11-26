@@ -26,8 +26,9 @@ as `models/hand_landmarker.task`.
 | 🤏 Tap thumb + index quickly | Left click |
 | ✊ Hold thumb + index pinched, then move | Drag — press-and-hold, resize windows, select text |
 | 🤲 Pinch with BOTH hands, move apart/together | Resize — two-hand window scaling |
-| ✌️ Index + middle up, wave hand **up** | Next reel (Down arrow key) |
-| ✌️ Index + middle up, wave hand **down** | Previous reel (Up arrow key) |
+| ✌️ Index + middle up (ring + pinky curled), hold ~¼ s, then tilt index finger **down** | Next reel (Down arrow key) |
+| ✌️ Same pose, tilt index finger **up** past the middle | Previous reel (Up arrow key) |
+| 🤏 Thumb + pinky, move hand up/down | Smooth scroll (mouse wheel) |
 | 🖐️ Open palm held ~1 s | Pause / resume control (so reaching for coffee does nothing) |
 | ✊ Fist / curled index | Cursor parked (idle, nothing happens) |
 | Hand leaves the camera | Any held button is released (safety) |
@@ -36,7 +37,7 @@ as `models/hand_landmarker.task`.
 
 1. **Resize** — two hands, both pinching
 2. **Pause/Resume** — open palm held ~1 second
-3. **Scroll/Reels** — peace sign (index + middle extended)
+3. **Scroll / Reels** — thumb + pinky (scroll) or the index+middle reel pose; scroll and reels are mutually exclusive
 4. **Drag** — pinch held long (>320 ms) or moved far
 5. **Click** — quick pinch tap (released before drag threshold)
 6. **Point** — index finger extended, cursor follows
@@ -45,7 +46,7 @@ as `models/hand_landmarker.task`.
 This strict priority order means gestures **never interfere with each other**: you can't accidentally click while scrolling, can't scroll while pausing, etc.
 
 Tips: sit 40-70 cm from the camera, light your hand from the front, keep the camera at a roughly neutral angle.
-Reels: click the reel video once so it has focus. In Settings you can switch from arrow keys to mouse wheel if a site ignores arrows.
+Reels: click the reel video once so it has focus. The pink marker on the camera view shows your tilt: it must reach either end to fire, then return to the middle before the next reel (0.7 s minimum gap). The cursor stays still while you hold the pose. In Settings you can switch from arrow keys to mouse wheel if a site ignores arrows, and tune "Reel tilt" (lower = more sensitive).
 
 ## How it works
 

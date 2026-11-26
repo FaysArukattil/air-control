@@ -4,29 +4,32 @@ const $ = (id) => document.getElementById(id);
 const video = $('video'), canvas = $('overlay'), ctx = canvas.getContext('2d');
 const msg = (text, err = false) => { $('msg').textContent = text; $('msg').className = err ? 'err' : ''; };
 
-const bridge = window.air || { send() { }, setPinned() { }, onInit() { } };
+const bridge = window.air || { send() { }, setPinned() { }, setReelMode() { }, onInit() { } };
 let screenSize = { w: screen.width, h: screen.height };
 let engine = null, landmarker = null, nutOk = true;
 
 // ---------- settings (persisted) ----------
 const KEY = 'air-control-settings-v3';
-const SETTINGS = { sensitivity: 1, smooth: 1.2, pinch: DEFAULTS.pinchClose, pin: true };
+const SETTINGS = { sensitivity: 1, smooth: 1.2, pinch: DEFAULTS.pinchClose, tilt: DEFAULTS.reelTilt, reelMode: 'keys', pin: true };
 try { Object.assign(SETTINGS, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch { }
 
 function applySettings() {
   const s = SETTINGS;
-  if (engine) engine.configure({ sensitivity: s.sensitivity, minCutoff: 0.96 / s.smooth, pinchClose: s.pinch, pinchOpen: Math.max(DEFAULTS.pinchOpen, s.pinch * 1.6) });
+  if (engine) engine.configure({ sensitivity: s.sensitivity, minCutoff: 0.96 / s.smooth, pinchClose: s.pinch, pinchOpen: Math.max(DEFAULTS.pinchOpen, s.pinch * 1.6), reelTilt: s.tilt });
   bridge.setPinned(s.pin);
+  bridge.setReelMode(s.reelMode);
   try { localStorage.setItem(KEY, JSON.stringify(s)); } catch { }
 }
-for (const [id, key] of [['sensitivity', 'sensitivity'], ['smooth', 'smooth'], ['pinch', 'pinch']]) {
+for (const [id, key] of [['sensitivity', 'sensitivity'], ['smooth', 'smooth'], ['pinch', 'pinch'], ['tilt', 'tilt']]) {
   const el = $(id); el.value = SETTINGS[key]; el.nextElementSibling.textContent = SETTINGS[key];
   el.addEventListener('input', () => { SETTINGS[key] = +el.value; el.nextElementSibling.textContent = el.value; applySettings(); });
 }
+$('reelMode').value = SETTINGS.reelMode; $('reelMode').onchange = (e) => { SETTINGS.reelMode = e.target.value; applySettings(); };
 $('pin').checked = SETTINGS.pin; $('pin').onchange = (e) => { SETTINGS.pin = e.target.checked; applySettings(); };
 $('reset').onclick = () => {
-  Object.assign(SETTINGS, { sensitivity: DEFAULTS.sensitivity, smooth: 1.2, pinch: DEFAULTS.pinchClose, pin: true });
-  for (const [id, key] of [['sensitivity', 'sensitivity'], ['smooth', 'smooth'], ['pinch', 'pinch']]) { $(id).value = SETTINGS[key]; $(id).nextElementSibling.textContent = SETTINGS[key]; }
+  Object.assign(SETTINGS, { sensitivity: DEFAULTS.sensitivity, smooth: 1.2, pinch: DEFAULTS.pinchClose, tilt: DEFAULTS.reelTilt, reelMode: 'keys', pin: true });
+  $('reelMode').value = 'keys';
+  for (const [id, key] of [['sensitivity', 'sensitivity'], ['smooth', 'smooth'], ['pinch', 'pinch'], ['tilt', 'tilt']]) { $(id).value = SETTINGS[key]; $(id).nextElementSibling.textContent = SETTINGS[key]; }
   $('pin').checked = true; applySettings();
 };
 
@@ -70,12 +73,12 @@ async function start() {
     return msg('Hand model failed to load: ' + e.message + '. Run "npm run model" to download models/hand_landmarker.task.', true);
   }
   setBadge(true);
-  if (nutOk) msg('Ready. Move your hand to steer. Thumb+index = click (hold to drag), thumb+middle = right click, thumb+pinky = scroll, fist = pause to reposition.');
+  if (nutOk) msg('Ready. Move your hand to steer. Thumb+index = click (hold to drag), thumb+middle = right click, thumb+pinky = scroll, index+middle up (ring+pinky curled), then tilt index down = next reel / up = previous, fist = pause to reposition.');
   loop();
 }
 
-const MODE_LABEL = { 'no hand': 'No hand', point: 'Moving (Palm)', pinch: 'Aiming…', hold: 'Left DOWN', drag: 'Dragging', rhold: 'Right click', scroll: 'Scrolling', clutch: 'Paused (Fist)' };
-const MODE_COLOR = { pinch: '#fbbf24', hold: '#f87171', drag: '#f87171', rhold: '#c084fc', scroll: '#38bdf8', clutch: '#8a95a5', point: '#4ade80', 'no hand': '#8a95a5' };
+const MODE_LABEL = { 'no hand': 'No hand', point: 'Moving (Palm)', pinch: 'Aiming…', hold: 'Left DOWN', drag: 'Dragging', rhold: 'Right click', scroll: 'Scrolling', reel: 'Reels: tilt index ↑ / ↓', reelDone: 'Reel changed ✓', clutch: 'Paused (Fist)' };
+const MODE_COLOR = { pinch: '#fbbf24', hold: '#f87171', drag: '#f87171', rhold: '#c084fc', scroll: '#38bdf8', reel: '#f472b6', reelDone: '#f472b6', clutch: '#8a95a5', point: '#4ade80', 'no hand': '#8a95a5' };
 let lastVideoTime = -1;
 
 function loop() {
@@ -111,11 +114,13 @@ function draw(lm, info) {
       const p = lm[idx];
       ctx.beginPath();
       ctx.arc(p.x * canvas.width, p.y * canvas.height, 5, 0, 7);
-      ctx.fillStyle = ['pinch', 'hold', 'drag', 'rhold', 'scroll'].includes(info.mode) ? color : '#ffffffaa';
+      ctx.fillStyle = ['pinch', 'hold', 'drag', 'rhold', 'scroll', 'reel', 'reelDone'].includes(info.mode) ? color : '#ffffffaa';
       ctx.fill();
     }
   }
 
+  const tl = $('tilt-bar'); tl.parentElement.style.display = (info.mode === 'reel' || info.mode === 'reelDone') ? 'block' : 'none';
+  tl.style.left = (50 + Math.max(-1, Math.min(1, (info.tilt || 0))) * 50) + '%';
   $('mode').textContent = MODE_LABEL[info.mode] || info.mode;
   $('mode').style.color = color;
 }
