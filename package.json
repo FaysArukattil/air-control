@@ -1,0 +1,49 @@
+{
+  "name": "air-control",
+  "version": "0.1.0",
+  "description": "Control your computer with hand gestures using only a webcam",
+  "main": "main.js",
+  "scripts": {
+    "postinstall": "node scripts/fetch-model.mjs",
+    "start": "electron .",
+    "test": "node test/gestures.test.mjs",
+    "model": "node scripts/fetch-model.mjs",
+    "dist": "electron-builder"
+  },
+  "dependencies": {
+    "@mediapipe/tasks-vision": "^0.10.21",
+    "@nut-tree-fork/nut-js": "^4.2.6"
+  },
+  "devDependencies": {
+    "electron": "^33.0.0",
+    "electron-builder": "^25.0.0"
+  },
+  "build": {
+    "appId": "com.example.aircontrol",
+    "productName": "Air Control",
+    "files": [
+      "main.js",
+      "preload.js",
+      "renderer/**",
+      "models/**",
+      "node_modules/@mediapipe/tasks-vision/**"
+    ],
+    "mac": {
+      "target": "dmg",
+      "extendInfo": {
+        "NSCameraUsageDescription": "Air Control uses the camera to track your hand.",
+        "NSAccessibilityUsageDescription": "Air Control moves the cursor and clicks for you."
+      }
+    },
+    "win": {
+      "target": "nsis"
+    },
+    "asarUnpack": [
+      "**/*.node",
+      "node_modules/@nut-tree-fork/**"
+    ]
+  },
+  "allowScripts": {
+    "electron@33.4.11": true
+  }
+}
