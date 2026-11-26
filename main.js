@@ -77,11 +77,12 @@ async function perform(ev) {
     case 'move': {
       const x = Math.round(ev.x), y = Math.round(ev.y);
       // With the button held, emit real "drag" events (plain moves don't drag on macOS / some apps).
-      if (isDown && libnut && libnut.dragMouse) { try { return libnut.dragMouse(x, y); } catch { } }
+      if (libnut) { try { return isDown && libnut.dragMouse ? libnut.dragMouse(x, y) : libnut.moveMouse(x, y); } catch { } }
       return mouse.setPosition(new Point(x, y));
     }
-    case 'down': isDown = true; return mouse.pressButton(Button.LEFT);
-    case 'up': isDown = false; return mouse.releaseButton(Button.LEFT);
+    // libnut is synchronous (no async/promise overhead) => the click lands the instant the gesture fires
+    case 'down': isDown = true; if (libnut) { try { return libnut.mouseToggle('down', 'left'); } catch { } } return mouse.pressButton(Button.LEFT);
+    case 'up': isDown = false; if (libnut) { try { return libnut.mouseToggle('up', 'left'); } catch { } } return mouse.releaseButton(Button.LEFT);
     case 'click': return mouse.click(Button.LEFT);
     case 'rclick': return mouse.click(Button.RIGHT);
     case 'reel': {

@@ -1,6 +1,6 @@
 // Replay a saved gesture log through the engine, offline. No camera needed.
 //   node scripts/replay.mjs path/to/air-control-*.jsonl                 -> what fired, and when
-//   node scripts/replay.mjs log.jsonl --reelDist=0.45 --reelStillThr=0.22   -> try other settings
+//   node scripts/replay.mjs log.jsonl --reelHoldMs=180   -> try other settings
 //   node scripts/replay.mjs log.jsonl --trace                           -> per-frame numbers (CSV) while the reel pose is held
 import fs from 'node:fs';
 import { GestureEngine, DEFAULTS } from '../renderer/gestures.mjs';
@@ -15,7 +15,7 @@ const opts = {};
 if (S.sensitivity) opts.sensitivity = S.sensitivity;
 if (S.smooth) opts.minCutoff = 0.96 / S.smooth;
 if (S.pinch) { opts.pinchClose = S.pinch; opts.pinchOpen = Math.max(DEFAULTS.pinchOpen, S.pinch * 1.6); }
-if (S.dist) opts.reelDist = S.dist;
+if (S.dist) opts.reelHoldMs = S.dist;
 let trace = false;
 for (const f of flags) {
   if (f === '--trace') { trace = true; continue; }
@@ -33,7 +33,7 @@ for (const fr of frames) {
   const lm = fr.lm ? Array.from({ length: 21 }, (_, i) => ({ x: fr.lm[2 * i], y: fr.lm[2 * i + 1] })) : null;
   const info = eng.update(lm, fr.t, fr.a);
   for (const e of fr.ev || []) if (e.type === 'reel') logged.push({ ...e, t: fr.t });
-  if (trace && info.reel && info.reel.pose) console.log([((fr.t - t0) / 1000).toFixed(2), info.mode, info.reel.state, info.reel.still ? 1 : 0, info.reel.dx, info.reel.dy, info.reel.progress].join(','));
+  if (trace && info.reel && info.reel.pose) console.log([((fr.t - t0) / 1000).toFixed(2), info.mode, info.reel.kind, info.reel.state, info.reel.progress].join(','));
 }
 if (trace) process.exit(0);
 

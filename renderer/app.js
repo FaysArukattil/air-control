@@ -9,13 +9,13 @@ let screenSize = { w: screen.width, h: screen.height };
 let engine = null, landmarker = null, nutOk = true;
 
 // ---------- settings (persisted) ----------
-const KEY = 'air-control-settings-v3';
-const SETTINGS = { sensitivity: 1, smooth: 1.2, pinch: DEFAULTS.pinchClose, dist: DEFAULTS.reelDist, reelMode: 'keys', pin: true };
+const KEY = 'air-control-settings-v5';
+const SETTINGS = { sensitivity: 1, smooth: 1.2, pinch: DEFAULTS.pinchClose, dist: DEFAULTS.reelHoldMs, reelMode: 'keys', pin: true };
 try { Object.assign(SETTINGS, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch { }
 
 function applySettings() {
   const s = SETTINGS;
-  if (engine) engine.configure({ sensitivity: s.sensitivity, minCutoff: 0.96 / s.smooth, pinchClose: s.pinch, pinchOpen: Math.max(DEFAULTS.pinchOpen, s.pinch * 1.6), reelDist: s.dist });
+  if (engine) engine.configure({ sensitivity: s.sensitivity, minCutoff: 0.96 / s.smooth, pinchClose: s.pinch, pinchOpen: Math.max(DEFAULTS.pinchOpen, s.pinch * 1.6), reelHoldMs: s.dist });
   bridge.setPinned(s.pin);
   bridge.setReelMode(s.reelMode);
   try { localStorage.setItem(KEY, JSON.stringify(s)); } catch { }
@@ -27,7 +27,7 @@ for (const [id, key] of [['sensitivity', 'sensitivity'], ['smooth', 'smooth'], [
 $('reelMode').value = SETTINGS.reelMode; $('reelMode').onchange = (e) => { SETTINGS.reelMode = e.target.value; applySettings(); };
 $('pin').checked = SETTINGS.pin; $('pin').onchange = (e) => { SETTINGS.pin = e.target.checked; applySettings(); };
 $('reset').onclick = () => {
-  Object.assign(SETTINGS, { sensitivity: DEFAULTS.sensitivity, smooth: 1.2, pinch: DEFAULTS.pinchClose, dist: DEFAULTS.reelDist, reelMode: 'keys', pin: true });
+  Object.assign(SETTINGS, { sensitivity: DEFAULTS.sensitivity, smooth: 1.2, pinch: DEFAULTS.pinchClose, dist: DEFAULTS.reelHoldMs, reelMode: 'keys', pin: true });
   $('reelMode').value = 'keys';
   for (const [id, key] of [['sensitivity', 'sensitivity'], ['smooth', 'smooth'], ['pinch', 'pinch'], ['dist', 'dist']]) { $(id).value = SETTINGS[key]; $(id).nextElementSibling.textContent = SETTINGS[key]; }
   $('pin').checked = true; applySettings();
@@ -100,7 +100,7 @@ async function start() {
     return msg('Hand model failed to load: ' + e.message + '. Run "npm run model" to download models/hand_landmarker.task.', true);
   }
   setBadge(true);
-  if (nutOk) msg('Ready. Move your hand to steer. Thumb+index = click (hold to drag), thumb+middle = right click, thumb+pinky = scroll, fist = pause to reposition. Reels: index + middle up (others folded), hold still, then move up = next reel / down = previous.');
+  if (nutOk) msg('Ready. Move your hand to steer. Thumb+index = click (hold to drag), thumb+middle = right click, thumb+pinky = scroll, fist = pause to reposition. Reels: ✌️ V sign = next reel, 🤘 rock sign (index + pinky) = previous; hold ~0.2 s.');
   loop();
 }
 
@@ -118,7 +118,7 @@ function loop() {
     frameEvents = [];
     const info = engine.update(lm, now, aspect);
     const rv = frameEvents.find((e) => e.type === 'reel');
-    if (rv) { lastReelText = (rv.dir === 'next' ? '↓ NEXT' : '↑ PREV') + ' @' + new Date().toLocaleTimeString(); $('last').textContent = 'Last reel: ' + lastReelText; }
+    if (rv) { lastReelText = (rv.dir === 'next' ? '✌️ NEXT' : '🤘 PREV') + ' @' + new Date().toLocaleTimeString(); $('last').textContent = 'Last reel: ' + lastReelText; }
     record(lm, now, aspect, info);
     draw(lm, info);
   }
@@ -156,13 +156,9 @@ function draw(lm, info) {
   pb.parentElement.style.display = reeling ? 'block' : 'none';
   pb.style.width = reeling && rv ? Math.round((info.mode === 'reelDone' ? 1 : rv.progress) * 100) + '%' : '0';
   let label = MODE_LABEL[info.mode] || info.mode;
-  if (info.mode === 'reel' && rv) {
-    if (rv.state === 'arming') label = '✌️ Hold still…';
-    else if (rv.state === 'cooling') label = '✌️ Rest a moment…';
-    else if (rv.dy < -0.15) label = '↑ NEXT…';
-    else if (rv.dy > 0.15) label = '↓ PREVIOUS…';
-    else label = '✌️ Ready: ↑ next / ↓ previous';
-  } else if (info.mode === 'reelDone') label = 'Reel ✓ — rest to re-arm';
+  const rn = rv && rv.kind === 'prev' ? ['🤘', 'PREVIOUS'] : ['✌️', 'NEXT'];
+  if (info.mode === 'reel' && rv) label = rn[0] + ' ' + rn[1] + '…';
+  else if (info.mode === 'reelDone') label = rn[1] + ' ✓ — change hand shape to re-arm';
   $('mode').textContent = label;
   $('mode').style.color = color;
 }
