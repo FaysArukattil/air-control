@@ -205,7 +205,8 @@
     <div><b>🤙</b><span><em>Brightness</em> — <em>shaka</em> (thumb + pinky out): thumb tilted up = brighter, down =
         dimmer.</span></div>
     <div><b>✌️</b><span><em>Reels</em> — hold a <em>V sign</em> (index + middle up) = next reel; hold a <em>rock
-          sign</em> 🤘 (index + pinky up) = previous. No movement needed, any angle. Change hand shape to repeat.</span>
+          sign</em> 🤘 (index + pinky up) = previous. In reels it moves one reel per gesture; in normal pages keep
+        holding to keep scrolling.</span>
     </div>
   </div>
 
@@ -218,8 +219,10 @@
     <label>Reel hold (ms) <input id="dist" type="range" min="120" max="600" step="20"
         value="220"><output></output></label>
     <label>Reel method <select id="reelMode">
-        <option value="keys">Arrow keys</option>
-        <option value="wheel">Mouse wheel</option>
+        <option value="keys">Auto · arrow keys in reels</option>
+        <option value="wheel">Auto · wheel in reels</option>
+        <option value="reels">Always one step (reels)</option>
+        <option value="page">Always continuous (pages)</option>
       </select></label>
     <label>Always on top <input id="pin" type="checkbox" checked></label>
     <button id="reset">Reset to defaults</button>

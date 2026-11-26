@@ -7,7 +7,12 @@ const path = require('node:path');
 let nut = null;
 let libnut = null;                   // raw native lib, used for real drag events while the button is held
 let isDown = false;
-let reelMode = 'keys';               // 'keys' (Up/Down arrow) | 'wheel' (mouse wheel)
+let reelMode = 'keys';               // 'keys' | 'wheel' (auto-detect reels, use that method there) | 'reels' (always one step) | 'page' (always continuous)
+const REEL_TITLES = /reels?\b|shorts|tiktok|instagram|snapchat|spotlight|youtube/i;   // active window titles treated as "reels" (edit to taste)
+const REEL_WHEEL_SCROLL = 45;        // wheel notches to scroll a full video completely in reel apps
+const PAGE_SCROLL = 10;              // wheel notches per tick while the gesture is held in a normal page
+const SCROLL_MULT = 4;               // multiplier for pinky-pinch scroll intensity in normal pages
+let reelCtxPage = false, warnedTitle = false;
 // loaded lazily so the UI still opens if the native module is missing
 let win = null;
 let screenSize = { w: 1920, h: 1080 };
@@ -87,14 +92,36 @@ async function perform(ev) {
     case 'rclick': return mouse.click(Button.RIGHT);
     case 'reel': {
       const next = ev.dir === 'next';
-      if (reelMode === 'wheel') return next ? mouse.scrollDown(15) : mouse.scrollUp(15);
+      reelCtxPage = await isPageContext();               // normal page: scroll, and keep scrolling on 'reelHold'
+      if (reelCtxPage) return next ? mouse.scrollDown(PAGE_SCROLL) : mouse.scrollUp(PAGE_SCROLL);
+      if (reelMode === 'wheel') return next ? mouse.scrollDown(REEL_WHEEL_SCROLL) : mouse.scrollUp(REEL_WHEEL_SCROLL);
       const { keyboard, Key } = nut;
       const key = next ? Key.Down : Key.Up;
       await keyboard.pressKey(key);
       return keyboard.releaseKey(key);
     }
+    case 'reelHold': {                                   // pose still held after firing
+      if (!reelCtxPage) return;                          // reels: one step per gesture, as before
+      return ev.dir === 'next' ? mouse.scrollDown(PAGE_SCROLL) : mouse.scrollUp(PAGE_SCROLL);
+    }
     case 'knob': if (knobPending[ev.target] !== undefined) { knobPending[ev.target] += ev.amount; drainKnob(); } return;
-    case 'scroll': return ev.amount > 0 ? mouse.scrollDown(ev.amount) : mouse.scrollUp(-ev.amount);
+    case 'scroll': return ev.amount > 0 ? mouse.scrollDown(ev.amount * SCROLL_MULT) : mouse.scrollUp(-ev.amount * SCROLL_MULT);
+  }
+}
+
+// ---------- reels vs normal page (decided by the active window title) ----------
+const timeout = (ms) => new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms));
+async function isPageContext() {
+  if (reelMode === 'page') return true;
+  if (reelMode === 'reels') return false;
+  try {
+    const w = await Promise.race([nut.getActiveWindow(), timeout(200)]);
+    const title = (await Promise.race([w.title, timeout(200)]) || '').trim();
+    if (!title) return false;                            // empty/blocked title (e.g. macOS permissions) => treat as reels
+    return !REEL_TITLES.test(title);
+  } catch (e) {
+    if (!warnedTitle) { warnedTitle = true; console.error('active window title unavailable, treating as reels:', e.message); }
+    return false;                                        // can't tell => old behaviour
   }
 }
 
@@ -230,7 +257,7 @@ async function createWindow() {
 }
 
 ipcMain.on('input', (_e, ev) => inject(ev));
-ipcMain.on('reel-mode', (_e, m) => { reelMode = m === 'wheel' ? 'wheel' : 'keys'; });
+ipcMain.on('reel-mode', (_e, m) => { reelMode = ['keys', 'wheel', 'reels', 'page'].includes(m) ? m : 'keys'; });
 // Save a gesture log (landmark numbers only, never camera images) wherever the user chooses.
 ipcMain.handle('save-log', async (_e, name, text) => {
   const r = await dialog.showSaveDialog(win, { defaultPath: path.join(app.getPath('documents'), name), filters: [{ name: 'Gesture log', extensions: ['jsonl'] }] });

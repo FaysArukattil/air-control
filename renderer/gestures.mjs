@@ -6,7 +6,7 @@
 //   LEFT      thumb + INDEX pinch  -> mouse DOWN, release -> UP
 //   RIGHT     thumb + MIDDLE pinch, quick tap -> right click
 //   SCROLL    thumb + PINKY pinch, hold, move hand up/down -> scroll
-//   REELS     V sign held = next reel; rock sign held = previous.
+//   REELS     V sign held = next; rock sign held = previous. One step in reels, keeps scrolling in normal pages (decided in main.js).
 //   VOLUME    FIST with thumb out, thumb up = louder, thumb down = quieter.
 //   BRIGHT    SHAKA (thumb + pinky out), thumb up = brighter, thumb down = dimmer.
 //
@@ -36,7 +36,7 @@ export const DEFAULTS = {
   releaseConfirmFrames: 2,
   dragStartPx: 35,
   rightClickMaxMs: 900,
-  scrollStepPx: 45,
+  scrollStepPx: 30,
   // reels
   reelExtend: 1.45,
   reelExtendStay: 1.10,
@@ -46,6 +46,7 @@ export const DEFAULTS = {
   reelThumbStay: 0.15,
   reelHoldMs: 220,
   reelCooldownMs: 500,
+  reelRepeatMs: 45,        // after firing, while the pose stays held, send a 'reelHold' tick this often (continuous page scroll)
   reelDropMs: 150,
   reelFreezeMs: 120,
   // fist (clutch)
@@ -131,6 +132,7 @@ export class GestureEngine {
     this.reelLastSeen = 0;
     this.reelFired = false;
     this.reelLastFire = -1e9;
+    this.reelLastTick = 0;
     this.tpKey = false; this.tpTarget = null; this.tpDir = 0;
     this.tpSince = 0; this.tpLast = 0; this.tpT = 0; this.tpAcc = 0;
     this.candKind = null;
@@ -281,8 +283,11 @@ export class GestureEngine {
     if (reelPose) {
       reelProgress = this.reelFired ? 1 : Math.min(1, (t - this.reelSince) / o.reelHoldMs);
       if (!this.reelFired && rawKind && reelProgress >= 1 && t - this.reelLastFire >= o.reelCooldownMs) {
-        this.reelFired = true; this.reelLastFire = t;
+        this.reelFired = true; this.reelLastFire = t; this.reelLastTick = t;
         this.emit({ type: 'reel', dir: this.reelKind });
+      } else if (this.reelFired && rawKind && t - this.reelLastTick >= o.reelRepeatMs) {
+        this.reelLastTick = t;
+        this.emit({ type: 'reelHold', dir: this.reelKind });   // main.js scrolls on these only in normal pages
       }
     }
 
