@@ -104,8 +104,8 @@ async function start() {
   loop();
 }
 
-const MODE_LABEL = { 'no hand': 'No hand', point: 'Moving (Palm)', pinch: 'Aiming…', hold: 'Left DOWN', drag: 'Dragging', rhold: 'Right click', scroll: 'Scrolling', reel: 'Reels', reelDone: 'Reel ✓', clutch: 'Paused (Fist)' };
-const MODE_COLOR = { pinch: '#fbbf24', hold: '#f87171', drag: '#f87171', rhold: '#c084fc', scroll: '#38bdf8', reel: '#f472b6', reelDone: '#f472b6', clutch: '#8a95a5', point: '#4ade80', 'no hand': '#8a95a5' };
+const MODE_LABEL = { 'no hand': 'No hand', point: 'Moving (Palm)', pinch: 'Aiming…', hold: 'Left DOWN', drag: 'Dragging', rhold: 'Right click', scroll: 'Scrolling', reel: 'Reels', reelDone: 'Reel ✓', clutch: 'Paused (Fist)', knob: 'Knob' };
+const MODE_COLOR = { pinch: '#fbbf24', hold: '#f87171', drag: '#f87171', rhold: '#c084fc', scroll: '#38bdf8', knob: '#facc15', reel: '#f472b6', reelDone: '#f472b6', clutch: '#8a95a5', point: '#4ade80', 'no hand': '#8a95a5' };
 let lastVideoTime = -1;
 
 function loop() {
@@ -119,6 +119,8 @@ function loop() {
     const info = engine.update(lm, now, aspect);
     const rv = frameEvents.find((e) => e.type === 'reel');
     if (rv) { lastReelText = (rv.dir === 'next' ? '✌️ NEXT' : '🤘 PREV') + ' @' + new Date().toLocaleTimeString(); $('last').textContent = 'Last reel: ' + lastReelText; }
+    const kt = frameEvents.find((e) => e.type === 'knobTarget');
+    if (kt) $('last').textContent = 'Knob now controls: ' + kt.target;
     record(lm, now, aspect, info);
     draw(lm, info);
   }
@@ -142,11 +144,11 @@ function draw(lm, info) {
     ctx.lineWidth = 3;
     ctx.stroke();
     // Thumb + index / middle / pinky fingertips for click feedback
-    for (const idx of [4, 8, 12, 20]) {
+    for (const idx of [4, 8, 12, 16, 20]) {
       const p = lm[idx];
       ctx.beginPath();
       ctx.arc(p.x * canvas.width, p.y * canvas.height, 5, 0, 7);
-      ctx.fillStyle = ['pinch', 'hold', 'drag', 'rhold', 'scroll', 'reel', 'reelDone'].includes(info.mode) ? color : '#ffffffaa';
+      ctx.fillStyle = ['pinch', 'hold', 'drag', 'rhold', 'scroll', 'knob', 'reel', 'reelDone'].includes(info.mode) ? color : '#ffffffaa';
       ctx.fill();
     }
   }
@@ -159,6 +161,7 @@ function draw(lm, info) {
   const rn = rv && rv.kind === 'prev' ? ['🤘', 'PREVIOUS'] : ['✌️', 'NEXT'];
   if (info.mode === 'reel' && rv) label = rn[0] + ' ' + rn[1] + '…';
   else if (info.mode === 'reelDone') label = rn[1] + ' ✓ — change hand shape to re-arm';
+  if (info.mode === 'knob' && info.knob) label = (info.knob.target === 'volume' ? '🔊 Volume' : '🔆 Brightness') + (info.knob.dir > 0 ? ' ▲ raising…' : info.knob.dir < 0 ? ' ▼ lowering…' : ': move hand ◀ lower / raise ▶');
   $('mode').textContent = label;
   $('mode').style.color = color;
 }

@@ -1,5 +1,5 @@
 // Electron main process: window, local static server, and the OS input bridge (nut.js).
-const { app, BrowserWindow, ipcMain, session, systemPreferences, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, session, systemPreferences, dialog, screen: eScreen } = require('electron');
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -93,8 +93,99 @@ async function perform(ev) {
       await keyboard.pressKey(key);
       return keyboard.releaseKey(key);
     }
+    case 'knob': if (knobPending[ev.target] !== undefined) { knobPending[ev.target] += ev.amount; drainKnob(); } return;
     case 'scroll': return ev.amount > 0 ? mouse.scrollDown(ev.amount) : mouse.scrollUp(-ev.amount);
   }
+}
+
+// ---------- volume / brightness (separate path, never blocks mouse events) ----------
+const { execFile } = require('node:child_process');
+const knobPending = { volume: 0, brightness: 0 };   // signed steps, ~2 % each
+let knobBusy = false, brightFrac = 0;
+const levels = { volume: 50, brightness: 50 };       // fallback estimates when the OS gives no number
+const sh = (cmd, args) => new Promise((r) => execFile(cmd, args, { windowsHide: true }, (err, so, se) => {
+  if (err) console.error('knob cmd failed:', cmd, (se || err.message).toString().slice(0, 200));
+  r(err ? '' : String(so));
+}));
+const parseLevel = (s) => {
+  const m = /\((\d{1,3})%\)|\[(\d{1,3})%\]|^\s*(\d{1,3})\s*$/.exec(s || '');
+  return m ? +(m[1] || m[2] || m[3]) : null;
+};
+
+// returns { level, native }. native = the OS already showed its own popup
+async function applyKnob(target, n) {
+  const P = process.platform, up = n > 0, abs = Math.abs(n), pct = abs * 2;
+  let out = '', native = false;
+  if (target === 'volume') {
+    if (P === 'win32') {            // media keys => Windows shows its own volume flyout
+      await sh('powershell', ['-NoProfile', '-Command', `$w=New-Object -ComObject WScript.Shell;1..${abs}|%{$w.SendKeys([char]${up ? 175 : 174})}`]);
+      native = true;
+    } else if (P === 'darwin') {
+      out = await sh('osascript', ['-e', `set v to (output volume of (get volume settings)) ${up ? '+' : '-'} ${pct}`,
+        '-e', 'if v > 100 then set v to 100', '-e', 'if v < 0 then set v to 0', '-e', 'set volume output volume v', '-e', 'return v']);
+    } else out = await sh('amixer', ['-M', 'set', 'Master', `${pct}%${up ? '+' : '-'}`]);
+  } else if (P === 'win32') {
+    const ps = `$b=(Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightness).CurrentBrightness;` +
+      `$n=[Math]::Min(100,[Math]::Max(0,$b${up ? '+' : '-'}${pct}));` +
+      `Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightnessMethods | Invoke-CimMethod -MethodName WmiSetBrightness -Arguments @{Timeout=1;Brightness=[byte]$n} | Out-Null;` +
+      `Write-Output ([int]$n)`;
+    out = await sh('powershell', ['-NoProfile', '-Command', ps]);
+  } else if (P === 'darwin') {                            // brightness keys (code 144/145), ~6 % per press = 3 steps
+    brightFrac += n;
+    const presses = Math.trunc(brightFrac / 3); brightFrac -= presses * 3;
+    if (presses) await sh('osascript', ['-e', 'tell application "System Events"', '-e', `repeat ${Math.abs(presses)} times`,
+      '-e', `key code ${presses > 0 ? 144 : 145}`, '-e', 'end repeat', '-e', 'end tell']);
+  } else out = await sh('brightnessctl', ['set', `${pct}%${up ? '+' : '-'}`]);
+
+  const parsed = parseLevel(out);
+  levels[target] = parsed ?? Math.min(100, Math.max(0, levels[target] + (up ? pct : -pct)));
+  return { level: levels[target], native };
+}
+
+async function drainKnob() {
+  if (knobBusy) return;
+  knobBusy = true;
+  try {
+    for (const t of ['volume', 'brightness']) {
+      const n = knobPending[t]; if (!n) continue;
+      knobPending[t] = 0;
+      const r = await applyKnob(t, n);
+      if (!r.native) showOsd(t, r.level);
+    }
+  } catch (e) { console.error('knob error', e.message); }
+  knobBusy = false;
+  if (knobPending.volume || knobPending.brightness) drainKnob();
+}
+
+// ---------- on-screen popup (volume / brightness) ----------
+const OSD_HTML = `<body style="margin:0;font:600 15px system-ui;color:#fff">
+<div style="margin:6px;height:52px;border-radius:26px;background:rgba(24,28,36,.92);display:flex;align-items:center;gap:12px;padding:0 18px;box-shadow:0 4px 18px #0008">
+<span id=i style="font-size:22px"></span>
+<div style="flex:1;height:8px;border-radius:4px;background:#ffffff33;overflow:hidden"><i id=b style="display:block;height:100%;width:0;background:#fff"></i></div>
+<span id=v style="min-width:36px;text-align:right"></span></div>
+<script>window.set=(t,l)=>{i.textContent=t==='volume'?(l==0?'🔇':'🔊'):'🔆';b.style.width=l+'%';v.textContent=l}</script></body>`;
+let osd = null, osdReady = null, osdTimer = null;
+
+async function showOsd(target, level) {
+  if (!osd) {
+    osd = new BrowserWindow({
+      width: 280, height: 64, frame: false, transparent: true, alwaysOnTop: true, focusable: false,
+      skipTaskbar: true, resizable: false, hasShadow: false, show: false,
+      webPreferences: { contextIsolation: true },
+    });
+    osd.setIgnoreMouseEvents(true);
+    osd.setAlwaysOnTop(true, 'screen-saver');
+    osd.on('closed', () => { osd = null; });
+    osdReady = osd.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(OSD_HTML));
+  }
+  await osdReady;
+  if (!osd) return;
+  const wa = eScreen.getPrimaryDisplay().workArea;
+  osd.setPosition(Math.round(wa.x + (wa.width - 280) / 2), Math.round(wa.y + wa.height - 120));
+  await osd.webContents.executeJavaScript(`window.set(${JSON.stringify(target)},${Math.round(level)})`);
+  osd.showInactive();
+  clearTimeout(osdTimer);
+  osdTimer = setTimeout(() => osd && osd.hide(), 1200);
 }
 
 // Never leave the OS mouse button stuck down when the app closes.
