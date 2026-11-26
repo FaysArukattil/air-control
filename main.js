@@ -139,6 +139,13 @@ async function createWindow() {
 
 ipcMain.on('input', (_e, ev) => inject(ev));
 ipcMain.on('reel-mode', (_e, m) => { reelMode = m === 'wheel' ? 'wheel' : 'keys'; });
+// Save a gesture log (landmark numbers only, never camera images) wherever the user chooses.
+ipcMain.handle('save-log', async (_e, name, text) => {
+  const r = await dialog.showSaveDialog(win, { defaultPath: path.join(app.getPath('documents'), name), filters: [{ name: 'Gesture log', extensions: ['jsonl'] }] });
+  if (r.canceled || !r.filePath) return null;
+  fs.writeFileSync(r.filePath, text);
+  return r.filePath;
+});
 ipcMain.on('pin', (_e, v) => win && win.setAlwaysOnTop(!!v, 'floating'));
 
 app.whenReady().then(createWindow);

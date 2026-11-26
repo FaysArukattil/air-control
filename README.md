@@ -26,8 +26,8 @@ as `models/hand_landmarker.task`.
 | 🤏 Tap thumb + index quickly | Left click |
 | ✊ Hold thumb + index pinched, then move | Drag — press-and-hold, resize windows, select text |
 | 🤲 Pinch with BOTH hands, move apart/together | Resize — two-hand window scaling |
-| ✌️ Index + middle up (ring + pinky curled), hold ~¼ s, then tilt index finger **down** | Next reel (Down arrow key) |
-| ✌️ Same pose, tilt index finger **up** past the middle | Previous reel (Up arrow key) |
+| ✌️ Index + middle up (others folded), hold still, then move both **up** | Next reel (Down arrow key) |
+| ✌️ Same pose, from rest, move both **down** | Previous reel (Up arrow key) |
 | 🤏 Thumb + pinky, move hand up/down | Smooth scroll (mouse wheel) |
 | 🖐️ Open palm held ~1 s | Pause / resume control (so reaching for coffee does nothing) |
 | ✊ Fist / curled index | Cursor parked (idle, nothing happens) |
@@ -37,7 +37,7 @@ as `models/hand_landmarker.task`.
 
 1. **Resize** — two hands, both pinching
 2. **Pause/Resume** — open palm held ~1 second
-3. **Scroll / Reels** — thumb + pinky (scroll) or the index+middle reel pose; scroll and reels are mutually exclusive
+3. **Scroll / Reels** — thumb + pinky pinch (scroll) or the index+middle reel pose (reels); they are mutually exclusive
 4. **Drag** — pinch held long (>320 ms) or moved far
 5. **Click** — quick pinch tap (released before drag threshold)
 6. **Point** — index finger extended, cursor follows
@@ -46,7 +46,31 @@ as `models/hand_landmarker.task`.
 This strict priority order means gestures **never interfere with each other**: you can't accidentally click while scrolling, can't scroll while pausing, etc.
 
 Tips: sit 40-70 cm from the camera, light your hand from the front, keep the camera at a roughly neutral angle.
-Reels: click the reel video once so it has focus. The pink marker on the camera view shows your tilt: it must reach either end to fire, then return to the middle before the next reel (0.7 s minimum gap). The cursor stays still while you hold the pose. In Settings you can switch from arrow keys to mouse wheel if a site ignores arrows, and tune "Reel tilt" (lower = more sensitive).
+Reels: click the reel video once so it has focus. See "Using reels" below. In Settings you can switch from arrow keys to mouse wheel if a site ignores arrows, and tune "Reel distance".
+
+## Using reels (step by step)
+
+1. Click the reel video once so the browser has focus.
+2. Show your hand to the camera. Raise **index + middle** fingers, fold **ring + pinky** (thumb can rest on them, like a peace sign).
+3. **Hold still** for about half a second. The label changes from "Hold still…" to "Ready". The pointer is locked from now on, so moving your hand won't drag it.
+4. From rest, move both fingers (or your whole hand) **up** about 5 cm quickly = **next reel**. Move **down** = **previous reel**.
+5. The label shows "Reel ✓". **Let your hand come to rest** (about 0.3 s) before the next one. The movement back to where you started never counts as a reel; that rest is what re-arms it.
+6. To go back to normal, just change your hand shape (open hand, point, pinch). Dropping the pose for a moment resets it.
+
+Tips: do a small, brisk flick rather than a slow glide; slow drifts are ignored on purpose. If it fires too easily or not at all, change "Reel distance" in Settings (lower = easier). While this pose is held, the pointer is locked, so use another hand shape to move the cursor.
+
+## Recording and tuning (when a gesture misfires)
+
+The app always keeps the **last 2 minutes** of hand-landmark numbers in memory (no camera images, nothing leaves your machine).
+1. Right after a misfire, open **Settings > Save last 2 min…** and save the `.jsonl` file.
+   For a longer session press **● Record**, do your gestures, press **■ Stop recording**, then save.
+2. Replay it offline, no camera needed: `npm run replay -- path/to/log.jsonl`
+   shows every reel that fired and when. Try other settings on the same recording:
+   `npm run replay -- log.jsonl --reelDist=0.45 --reelStillThr=0.22`
+   `npm run replay -- log.jsonl --trace` prints the per-frame numbers (state, stillness, distance moved) while the pose is held.
+3. Share the `.jsonl` file to get the thresholds tuned to your hand.
+
+Reel safeguards: the pose must be held and the fingertips must rest before it arms; a reel needs a quick, mostly vertical move of about 5 cm; afterwards the hand must rest again before another reel, so the way back (even with overshoot) is ignored; the thumb pinching index/middle is never treated as a reel pose.
 
 ## How it works
 

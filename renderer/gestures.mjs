@@ -11,8 +11,8 @@
 //   LEFT      thumb + INDEX pinch  -> mouse DOWN, release -> UP (quick = click, hold + move = drag)
 //   RIGHT     thumb + MIDDLE pinch, quick tap -> right click
 //   SCROLL    thumb + PINKY pinch, hold, move hand up/down -> scroll
-//   REELS     index + middle up (ring + pinky curled), hold the pose, then TILT the index finger
-//             up past the middle = previous reel, down below the middle = next reel
+//   REELS     index + middle up, ring + pinky folded; hold STILL, then move both UP = next reel / DOWN = previous.
+//             After a reel the hand must come to rest again, so the move back never counts as a second reel.
 //
 // The cursor freezes as your fingers close, so a pinch never nudges the pointer.
 //
@@ -43,13 +43,24 @@ export const DEFAULTS = {
   dragStartPx: 35,         // while held, hand must move this far before the cursor starts dragging
   rightClickMaxMs: 900,    // thumb+middle held longer than this cancels (no right click)
   scrollStepPx: 45,        // hand travel (screen px) per scroll notch
-  // reels pose: index + middle extended, ring + pinky curled
-  reelExtend: 1.45,        // index/middle tip distance / knuckle distance from wrist must exceed this
-  reelCurl: 1.25,          // ring/pinky must be below this
-  reelArmMs: 250,          // pose must be held this long (and is measured as the neutral baseline)
-  reelTilt: 0.12,          // index-vs-middle tip shift (in palm lengths) from baseline that fires a reel
+  // reels: index + middle extended, ring + pinky folded; from stillness, move up = next, down = previous
+  reelExtend: 1.45,        // index/middle tip distance / knuckle distance from wrist must exceed this to START the pose ...
+  reelExtendStay: 1.10,    // ... and only this to KEEP it
+  reelCurl: 1.25,          // ring/pinky must be below this to start ...
+  reelCurlStay: 1.45,      // ... and below this to keep
+  reelThumbMin: 0.30,      // thumb must be this far from index/middle tips (palm lengths) to start (never a pinch) ...
+  reelThumbStay: 0.15,     // ... and this far to keep
+  reelArmMs: 300,          // pose must be held this long before it can arm
+  reelStillMs: 200,        // ... and the fingertips must be still this long (this is the "from stationary" part)
+  reelStillThr: 0.18,      // "still" = fingertips moved less than this (in palm lengths) over the last 150 ms
+  reelDist: 0.55,          // a reel needs the fingertips to travel this far (palm lengths, ~5 cm) ...
+  reelWindowMs: 600,       // ... within this time of starting to move (slow drifting never fires)
+  reelVert: 1.5,           // and the move must be this much more vertical than horizontal
+  reelSettleMs: 300,       // after a reel (or a failed move) the hand must rest this long to re-arm: the way back never counts
   reelCooldownMs: 700,     // minimum gap between reels
   reelDropMs: 150,         // pose may flicker this long without resetting
+  reelFreezeMs: 120,       // cursor is locked once the pose has been held this long
+  reelSmooth: 0.5,         // smoothing of the fingertip position (1 = none)
   // fist (clutch): finger tip distance / knuckle distance from the wrist
   fistEnter: 1.10,         // all four fingers below this = fist
   fistExit: 1.30,          // index or middle above this = hand open again
@@ -122,10 +133,14 @@ export class GestureEngine {
     this.scrollRef = 0;
     this.reelSince = 0;              // when the reel pose started (0 = not posing)
     this.reelLastSeen = 0;
-    this.reelBase = null;            // neutral index-vs-middle offset measured while arming
-    this.reelLatched = false;        // fired; must return near baseline before the next reel
+    this.reelState = 'arming';       // arming -> ready -> latched | cooling -> ready ...
+    this.reelSm = null;              // smoothed fingertip midpoint (palm lengths)
+    this.reelSamples = [];           // last ~150 ms of it, to judge stillness
+    this.reelAnchor = null;          // where the fingertips rested before the move
+    this.reelStillSince = 0;
+    this.reelMoveStart = 0;
+    this.reelDx = 0; this.reelDy = 0;
     this.reelLastFire = -1e9;
-    this.reelTiltNow = 0;
     this.candKind = null;
     this.pinchFrames = 0;
     this.openFrames = 0;
@@ -222,36 +237,60 @@ export class GestureEngine {
       y: this.fy.filter(ny * this.screen.h, ts),
     };
 
-    // ---- reels pose: index + middle up, ring + pinky curled, thumb not pinching them ----
-    const upAxis = { x: (lm[9].x - lm[0].x) * aspect, y: lm[9].y - lm[0].y };
-    const axLen = Math.max(Math.hypot(upAxis.x, upAxis.y), 1e-4);
-    // + when the INDEX tip sits further along the hand's own axis than the MIDDLE tip (tilt-proof)
-    const tipGap = (((lm[8].x - lm[12].x) * aspect) * upAxis.x + (lm[8].y - lm[12].y) * upAxis.y) / axLen / hs;
-    const reelPoseRaw = !this.pinched && ratios[0] > o.reelExtend && ratios[1] > o.reelExtend &&
-      ratios[2] < o.reelCurl && ratios[3] < o.reelCurl && Math.min(dI, dM) > 0.45;
+    // ---- reels: index + middle up, everything else folded. Rest, then move up (next) / down (previous). ----
+    const inPose = this.reelSince > 0;                    // already holding the pose: use the looser "stay" limits
+    const ext = inPose ? o.reelExtendStay : o.reelExtend, curl = inPose ? o.reelCurlStay : o.reelCurl;
+    const reelPoseRaw = !this.pinched && ratios[0] > ext && ratios[1] > ext && ratios[2] < curl && ratios[3] < curl &&
+      Math.min(dI, dM) > (inPose ? o.reelThumbStay : o.reelThumbMin);    // thumb may rest anywhere except pinching
     if (reelPoseRaw) {
-      if (!this.reelSince) { this.reelSince = t; this.reelBase = tipGap; this.reelLatched = false; }
+      if (!this.reelSince) {
+        this.reelSince = t; this.reelState = 'arming'; this.reelSm = null; this.reelSamples = [];
+        this.reelAnchor = null; this.reelStillSince = 0; this.reelMoveStart = 0;
+      }
       this.reelLastSeen = t;
     } else if (this.reelSince && t - this.reelLastSeen > o.reelDropMs) {
-      this.reelSince = 0; this.reelBase = null; this.reelLatched = false;
+      this.reelSince = 0; this.reelState = 'arming'; this.reelAnchor = null; this.reelSamples = [];
     }
     const reelPose = this.reelSince > 0;
-    this.reelTiltNow = 0;
+    this.reelDx = 0; this.reelDy = 0;
+    let reelStill = false;
     if (reelPose && reelPoseRaw) {
-      const armed = t - this.reelSince >= o.reelArmMs;
-      if (!armed) {
-        this.reelBase += (tipGap - this.reelBase) * 0.35;            // learn this hand's neutral offset
-      } else {
-        const tilt = tipGap - this.reelBase;
-        this.reelTiltNow = tilt / o.reelTilt;
-        if (this.reelLatched) {
-          if (Math.abs(tilt) < o.reelTilt * 0.5) this.reelLatched = false;   // back to neutral
-        } else if (Math.abs(tilt) >= o.reelTilt && t - this.reelLastFire >= o.reelCooldownMs) {
-          this.reelLatched = true; this.reelLastFire = t;
-          this.emit({ type: 'reel', dir: tilt > 0 ? 'prev' : 'next' });     // index up = prev, down = next
-        } else if (Math.abs(tilt) < o.reelTilt * 0.5) {
-          this.reelBase += tilt * 0.02;                                       // follow slow drift only
+      // fingertip midpoint in palm lengths (scale-free: same feel near or far from the camera)
+      const mx = ((lm[8].x + lm[12].x) / 2) * aspect / hs, my = ((lm[8].y + lm[12].y) / 2) / hs;
+      this.reelSm = this.reelSm ? { x: this.reelSm.x + (mx - this.reelSm.x) * o.reelSmooth, y: this.reelSm.y + (my - this.reelSm.y) * o.reelSmooth } : { x: mx, y: my };
+      const S = this.reelSamples;
+      S.push({ t, x: this.reelSm.x, y: this.reelSm.y });
+      while (S.length && t - S[0].t > 150) S.shift();
+      const xs = S.map((q) => q.x), ys = S.map((q) => q.y);
+      const range = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+      reelStill = S.length >= 3 && t - S[0].t >= 100 && range <= o.reelStillThr;
+      const mean = { x: xs.reduce((a, b) => a + b, 0) / xs.length, y: ys.reduce((a, b) => a + b, 0) / ys.length };
+
+      if (this.reelState === 'ready') {
+        if (reelStill) {
+          this.reelAnchor.x += (mean.x - this.reelAnchor.x) * 0.3;      // follow slow drift while resting
+          this.reelAnchor.y += (mean.y - this.reelAnchor.y) * 0.3;
+          this.reelMoveStart = 0;
+        } else {
+          if (!this.reelMoveStart) this.reelMoveStart = t;
+          this.reelDx = this.reelSm.x - this.reelAnchor.x; this.reelDy = this.reelSm.y - this.reelAnchor.y;
+          const el = t - this.reelMoveStart;
+          if (Math.abs(this.reelDy) >= o.reelDist && Math.abs(this.reelDy) >= o.reelVert * Math.abs(this.reelDx) &&
+            el <= o.reelWindowMs && t - this.reelLastFire >= o.reelCooldownMs) {
+            this.reelState = 'latched'; this.reelStillSince = 0; this.reelLastFire = t;
+            this.emit({ type: 'reel', dir: this.reelDy < 0 ? 'next' : 'prev', dy: +this.reelDy.toFixed(2) });   // up = next, down = previous
+          } else if (el > o.reelWindowMs) { this.reelState = 'cooling'; this.reelStillSince = 0; }   // too slow / wrong way: rest to retry
         }
+      } else {
+        // arming / latched / cooling: wait for the hand to rest. The movement BACK after a reel happens here and is ignored.
+        if (reelStill) {
+          if (!this.reelStillSince) this.reelStillSince = t;
+          const need = this.reelState === 'arming' ? o.reelStillMs : o.reelSettleMs;
+          const held = this.reelState !== 'arming' || t - this.reelSince >= o.reelArmMs;
+          if (held && t - this.reelStillSince >= need) {
+            this.reelState = 'ready'; this.reelAnchor = { ...mean }; this.reelMoveStart = 0; this.reelStillSince = 0;
+          }
+        } else this.reelStillSince = 0;
       }
     }
 
@@ -285,7 +324,7 @@ export class GestureEngine {
       let kind = 'left', best = dI;                       // index wins unless another clearly beats it
       if (dM + o.pinchMargin < best) { kind = 'right'; best = dM; }
       if (dP + o.pinchMargin < best) { kind = 'scroll'; best = dP; }
-      const blocked = this.fist || curledAll || reelPose || reelPoseRaw;   // a fist / the reel pose (thumb tucked on ring+pinky) is not a pinch
+      const blocked = this.fist || curledAll || reelPose || reelPoseRaw;   // a fist / the reel pose (thumb resting on folded fingers) is not a pinch
       if (!blocked && best < closeThr) {
         this.pinchFrames = kind === this.candKind ? this.pinchFrames + 1 : 1;
         this.candKind = kind;
@@ -319,18 +358,20 @@ export class GestureEngine {
 
     // ---- move ----
     const approaching = Math.min(dI, dM) < freezeThr;
-    if (reelPose) this.freezeUntil = t + o.freezeMs;
-    const frozen = this.fist || reelPose || (!this.dragging && (this.pinched || approaching || t < this.freezeUntil));
+    const reelFreeze = reelPose && t - this.reelSince >= o.reelFreezeMs;     // pointer locked while posing, so moving the hand can't drag it
+    if (reelFreeze) this.freezeUntil = t + o.freezeMs;
+    const frozen = this.fist || reelFreeze || (!this.dragging && (this.pinched || approaching || t < this.freezeUntil));
     if (frozen) this._rebase();
     else this._follow({ x: this.pos.x + this.off.x, y: this.pos.y + this.off.y });
 
-    const mode = this.fist ? 'clutch'
-      : reelPose ? (t - this.reelLastFire < 450 ? 'reelDone' : 'reel')
+    const mode = reelPose ? (this.reelState === 'latched' ? 'reelDone' : 'reel')
+      : this.fist ? 'clutch'
       : this.dragging ? 'drag'
         : this.kind === 'left' ? 'hold'
           : this.kind === 'right' ? 'rhold'
             : this.kind === 'scroll' ? 'scroll'
               : frozen ? 'pinch' : 'point';
-    return this._info(mode, { present: true, pinchD: dI, anchor: 'palm', anchorPt, tilt: this.reelTiltNow });
+    return this._info(mode, { present: true, pinchD: dI, anchor: 'palm', anchorPt,
+      reel: { pose: reelPose, state: this.reelState, still: reelStill, dx: +this.reelDx.toFixed(2), dy: +this.reelDy.toFixed(2), progress: +Math.min(1, Math.abs(this.reelDy) / o.reelDist).toFixed(2) } });
   }
 }

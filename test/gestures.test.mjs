@@ -303,84 +303,132 @@ const types = (ev) => ev.filter(e => e.type !== 'move').map(e => e.type).join(',
   ok(types(r.events) === '', 'fist (thumb on fingers) is not a click');
 }
 
-// ---- Reels: index + middle up, ring + pinky curled, tilt index vs middle ----
-// idxLift: raises the INDEX fingertip relative to the middle (palm lengths ~0.10 here)
-const posed = (o = {}) => {
-  const { idxLift = 0, ...rest } = o;
-  const lm = hand({ ...C, ring: 'curl', pinky: 'curl', ...rest });
-  for (const i of [6, 7, 8]) lm[i] = { x: lm[i].x, y: lm[i].y - idxLift * (i === 8 ? 1 : (i - 5) / 3) };
-  return lm;
-};
+// ---- Reels: index + middle up, ring + pinky folded. Rest, then move up = NEXT, down = PREVIOUS ----
+// hs (palm length) is 0.10 in these synthetic hands, so the default 0.55 palm-length travel = 0.055 here.
+const shift = (lm, dx, dy) => lm.map(p => ({ x: p.x + dx, y: p.y + dy }));
+const peace = (o = {}) => hand({ ...C, ring: 'curl', pinky: 'curl', ...o });
+const at = (dy, dx = 0, o = {}) => shift(peace(o), dx, dy);
 const reels = (ev) => ev.filter(e => e.type === 'reel');
+const dirs = (r) => reels(r.events).map(e => e.dir).join(',');
+// move the whole hand from y0 to y1 over ms (60 fps frames)
+const glide = (r, y0, y1, ms, o = {}) => { const n = Math.max(1, Math.round(ms / FRAME)); for (let k = 1; k <= n; k++) r.step(at(y0 + (y1 - y0) * k / n, 0, o)); };
+// a rest long enough to arm
+const rest = (r, y = 0, ms = 700, o = {}) => r.wait(ms, at(y, 0, o));
+const setup = () => { const r = run(); r.wait(400, hand(C)); rest(r); return r; };
 
-// 18b. Hold the pose: no reel; tilt index UP => previous; back to neutral; tilt DOWN => next
+// 18b. Hold still -> ready, nothing fires; move UP => one NEXT
 {
   const r = run();
   r.wait(400, hand(C));
   const n = count(r.events, 'move');
-  r.wait(600, posed());
-  ok(r.info().mode === 'reel', 'index+middle up with ring+pinky curled enters reel mode');
-  ok(reels(r.events).length === 0, 'holding the pose steady fires nothing');
-  r.wait(400, posed({ idxLift: 0.02 }));                     // 0.2 palm lengths: well past threshold
-  ok(reels(r.events).length === 1 && reels(r.events)[0].dir === 'prev', 'index tilted up => one PREVIOUS reel');
-  r.wait(600, posed({ idxLift: 0.02 }));
-  ok(reels(r.events).length === 1, 'holding the tilt does not repeat');
-  r.wait(300, posed());                                      // neutral again
-  r.wait(300, posed({ idxLift: -0.02 }));                    // index tilted down
-  const all = reels(r.events);
-  ok(all.length === 2 && all[1].dir === 'next', 'index tilted down => one NEXT reel');
+  rest(r);
+  ok(r.info().reel.state === 'ready' && r.info().mode === 'reel', 'two fingers up + others folded, held still => ready');
+  ok(reels(r.events).length === 0, 'resting in the pose fires nothing');
+  glide(r, 0, -0.085, 130);
+  ok(dirs(r) === 'next', `move up from rest => NEXT (${dirs(r)})`);
+  ok(r.info().mode === 'reelDone', 'shows reel done');
   ok(count(r.events, 'move') === n && count(r.events, 'down') === 0 && count(r.events, 'scroll') === 0 && count(r.events, 'rclick') === 0,
-    'reel gesture never moves the cursor, clicks or scrolls');
+    'pointer stays locked and nothing else fires while doing it');
 }
 
-// 18c. Cooldown: rapid back-and-forth wiggle gives at most one reel per cooldown
+// 18c. THE ORIGINAL BUG: up, then the way back (even with overshoot) never fires the opposite reel
+{
+  const r = setup();
+  glide(r, 0, -0.085, 130);                                  // NEXT
+  glide(r, -0.085, 0.03, 400);                               // come back down, overshooting the start
+  glide(r, 0.03, 0, 200);
+  ok(dirs(r) === 'next', `return stroke with overshoot fires nothing (${dirs(r)})`);
+  rest(r, 0, 600);                                           // rest at the start
+  glide(r, 0, 0.085, 130);                                   // deliberate DOWN
+  ok(dirs(r) === 'next,prev', `then a deliberate move down => PREVIOUS (${dirs(r)})`);
+}
+
+// 18d. Long alternating session: every direction right, nothing extra
+{
+  const r = setup();
+  const want = [];
+  for (let k = 0; k < 8; k++) {
+    const up = k % 2 === 0;
+    glide(r, 0, up ? -0.085 : 0.085, 130); want.push(up ? 'next' : 'prev');
+    glide(r, up ? -0.085 : 0.085, 0, 450);                   // back to start (any speed)
+    rest(r, 0, 500);
+  }
+  ok(dirs(r) === want.join(','), `8 alternating reels, all correct (${dirs(r)})`);
+}
+
+// 18e. Two quick strokes without resting (up then straight back down) => only the first counts
+{
+  const r = setup();
+  glide(r, 0, -0.085, 120); glide(r, -0.085, 0.085, 160); glide(r, 0.085, -0.085, 160);
+  ok(dirs(r) === 'next', `fast back-and-forth gives one reel (${dirs(r)})`);
+}
+
+// 18f. Not deliberate: slow drift, horizontal moves, tremor, small moves
+{
+  const r = setup();
+  glide(r, 0, -0.085, 1800);
+  ok(reels(r.events).length === 0, 'slow drift upward does not fire');
+  const r2 = setup();
+  for (let k = 1; k <= 8; k++) r2.step(at(0, -k * 0.01));
+  r2.wait(300, at(0, -0.08));
+  ok(reels(r2.events).length === 0, 'sideways move does not fire');
+  const r3 = setup();
+  for (let k = 0; k < 200; k++) r3.step(at(Math.sin(k * 1.3) * 0.004, Math.cos(k * 0.9) * 0.004));
+  ok(reels(r3.events).length === 0, 'tremor does not fire');
+  const r4 = setup();
+  glide(r4, 0, -0.03, 130);
+  ok(reels(r4.events).length === 0, 'a small move (under ~3 cm) does not fire');
+}
+
+// 18g. Moving fingers only (hand steady) works too
+{
+  const r = setup();
+  for (let k = 1; k <= 8; k++) {
+    const lm = peace(); for (const i of [6, 7, 8, 10, 11, 12]) lm[i] = { x: lm[i].x, y: lm[i].y - k * 0.0105 };
+    r.step(lm);
+  }
+  ok(dirs(r) === 'next', 'fingertips alone moving up fires NEXT');
+}
+
+// 18h. Must START from rest: moving while forming the pose never fires
 {
   const r = run();
   r.wait(400, hand(C));
-  r.wait(600, posed());
-  for (let k = 0; k < 20; k++) r.wait(80, posed({ idxLift: k % 2 ? -0.02 : 0.02 }));
-  ok(reels(r.events).length <= 3, `rapid wiggle is rate-limited (${reels(r.events).length} reels in ~1.6 s)`);
+  for (let k = 0; k < 120; k++) r.step(at(-k * 0.0012));     // continuously moving while in the pose
+  ok(reels(r.events).length === 0, 'constant motion in the pose never arms');
+  const r2 = setup();
+  r2.wait(300, hand(C));                                       // drop the pose, re-form it
+  r2.wait(100, at(0));
+  glide(r2, 0, -0.085, 130);
+  ok(reels(r2.events).length === 0, 'right after forming the pose (no rest yet) a move does not fire');
 }
 
-// 18d. Moving the hand while posed keeps the cursor still; a small natural wobble never fires
-{
-  const r = run();
-  r.wait(400, hand(C));
-  r.wait(600, posed());
-  const n = count(r.events, 'move');
-  for (let k = 1; k <= 40; k++) r.step(posed({ cx: C.cx - k * 0.003 }));
-  ok(count(r.events, 'move') === n, 'moving the hand in reel pose does not move the pointer');
-  for (let k = 0; k < 120; k++) r.step(posed({ idxLift: Math.sin(k * 0.9) * 0.004 }));   // 0.04 palm lengths wobble
-  ok(reels(r.events).length === 0, 'small finger wobble does not fire a reel');
-}
-
-// 18e. Other gestures never produce reels
+// 18i. Other poses never fire, even rested and then moved up/down
 {
   const r = run();
   r.wait(400, hand(C));
   const poses = [
-    hand(C), hand({ ...C, index: 'ext', middle: 'curl', ring: 'curl', pinky: 'curl' }),      // open hand, pointing
-    hand({ ...C, fist: true }), hand({ ...C, pinch: true }), hand({ ...C, pinch: 'middle' }), hand({ ...C, pinch: 'pinky' }),
+    hand(C), hand({ ...C, fist: true }), hand({ ...C, index: 'ext', middle: 'curl', ring: 'curl', pinky: 'curl' }),   // open, fist, pointing
+    hand({ ...C, index: 'ext', middle: 'ext', ring: 'ext', pinky: 'curl' }),                                         // three fingers
+    hand({ ...C, pinch: true }), hand({ ...C, pinch: 'middle' }), hand({ ...C, pinch: 'pinky' }),
   ];
-  for (const p of poses) { r.wait(500, p); for (let k = 1; k <= 20; k++) r.step(p.map(q => ({ x: q.x, y: q.y - k * 0.004 }))); r.wait(150, hand(C)); }
-  ok(reels(r.events).length === 0, 'open hand / pointing / fist / index, middle, pinky pinches never trigger reels');
+  for (const p of poses) {
+    r.wait(700, p);
+    for (let k = 1; k <= 8; k++) r.step(shift(p, 0, -k * 0.011));
+    for (let k = 1; k <= 8; k++) r.step(shift(p, 0, -0.088 + k * 0.022));
+    r.wait(150, hand(C));
+  }
+  ok(reels(r.events).length === 0, 'open / fist / pointing / three fingers / pinches never fire reels');
 }
 
-// 18f. Thumb tucked on ring/pinky (classic peace sign) is NOT mistaken for a pinch/scroll
+// 18j. Thumb resting on the folded ring/pinky (classic peace sign) works and is not a pinch/scroll
 {
   const r = run();
   r.wait(400, hand(C));
-  r.wait(800, posed({ pinch: 'ring' }));
-  for (let k = 1; k <= 30; k++) r.step(posed({ cy: C.cy + k * 0.004, pinch: 'ring' }));
-  ok(count(r.events, 'scroll') === 0 && count(r.events, 'down') === 0 && count(r.events, 'rclick') === 0, 'peace sign with thumb on ring/pinky does not scroll or click');
-}
-
-// 18g. Entering the pose with the index already tilted does not fire (baseline is learned first)
-{
-  const r = run();
-  r.wait(400, hand(C));
-  r.wait(800, posed({ idxLift: 0.02 }));
-  ok(reels(r.events).length === 0, 'forming the pose already tilted fires nothing');
+  rest(r, 0, 800, { pinch: 'ring' });
+  glide(r, 0, -0.085, 130, { pinch: 'ring' });
+  ok(dirs(r) === 'next' && count(r.events, 'scroll') === 0 && count(r.events, 'down') === 0 && count(r.events, 'rclick') === 0,
+    'thumb on ring/pinky: reel works, no scroll or click');
 }
 
 console.log(failures ? `\n${failures} FAILED` : '\nall passed');

@@ -36,15 +36,16 @@
     <canvas id="overlay"></canvas>
     <div id="hud">
       <div id="mode">–</div>
-      <div style="display:none;position:relative;width:90px;height:8px;border-radius:4px;background:#ffffff33"><i id="tilt-bar" style="position:absolute;top:-2px;left:50%;width:6px;height:12px;margin-left:-3px;border-radius:3px;background:#f472b6"></i></div>
+      <div style="display:none;width:90px;height:8px;border-radius:4px;background:#ffffff33;overflow:hidden"><i id="prog-bar" style="display:block;height:100%;width:0;background:#f472b6"></i></div>
     </div>
   </div>
   <div id="msg">Loading hand model…</div>
+  <div id="last" style="color:#f472b6;margin:-4px 0 8px;font-size:13px"></div>
 
   <div class="guide">
     <div><b>☝️</b><span><em>Move</em> — point with your index finger (seamlessly falls back to hand if index isn't visible)</span></div>
     <div><b>🤏</b><span><em>Click</em> — touch thumb + index properly and release for a left click</span></div>
-    <div><b>✌️</b><span><em>Reels</em> — hold index + middle up (ring + pinky curled) for a moment, then tilt your index finger <em>down</em> = next, <em>up</em> = previous</span></div>
+    <div><b>✌️</b><span><em>Reels</em> — hold index + middle up (others folded) <em>still</em> until it says "Ready", then move both fingers <em>up</em> = next, <em>down</em> = previous. Rest a moment before the next one.</span></div>
   </div>
 
   <details>
@@ -52,10 +53,12 @@
     <label>Reach <input id="sensitivity" type="range" min="0.6" max="2" step="0.05" value="1"><output></output></label>
     <label>Smoothing <input id="smooth" type="range" min="0.3" max="3" step="0.1" value="1.2"><output></output></label>
     <label>Click tightness <input id="pinch" type="range" min="0.10" max="0.32" step="0.01" value="0.18"><output></output></label>
-    <label>Reel tilt <input id="tilt" type="range" min="0.06" max="0.25" step="0.01" value="0.12"><output></output></label>
+    <label>Reel distance <input id="dist" type="range" min="0.3" max="1" step="0.05" value="0.55"><output></output></label>
     <label>Reel method <select id="reelMode"><option value="keys">Arrow keys</option><option value="wheel">Mouse wheel</option></select></label>
     <label>Always on top <input id="pin" type="checkbox" checked></label>
     <button id="reset">Reset to defaults</button>
+    <button id="rec">● Record</button>
+    <button id="savelog">Save last 2 min…</button>
   </details>
 
   <script type="module" src="app.js"></script>
