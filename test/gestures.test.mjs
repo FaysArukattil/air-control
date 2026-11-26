@@ -1,9 +1,11 @@
 // Run: node test/gestures.test.mjs
-// Tests: index-finger-only tracking, stillness, press / hold / drag / release.
+// Tests: palm tracking, fist clutch, thumb+index click/drag, thumb+middle right click, thumb+pinky scroll.
 import { GestureEngine } from '../renderer/gestures.mjs';
 
-// pinch: false (open), 'near' (slightly close, ~0.25 palm lengths), true (touching properly, ~0.11)
-function hand({ cx = 0.5, cy = 0.6, index = 'ext', middle = 'ext', ring = 'ext', pinky = 'ext', pinch = false }) {
+// pinch (thumb <-> INDEX tip): false (open), 'near' (~0.25 palm lengths), true (touching, ~0.11)
+// pinch: 'middle' puts the thumb on the MIDDLE tip instead (must NOT press)
+function hand({ cx = 0.5, cy = 0.6, index = 'ext', middle = 'ext', ring = 'ext', pinky = 'ext', pinch = false, fist = false }) {
+  if (fist) { index = middle = ring = pinky = 'curl'; }
   const lm = new Array(21);
   const P = (x, y) => ({ x, y });
   lm[0] = P(cx, cy);
@@ -25,6 +27,10 @@ function hand({ cx = 0.5, cy = 0.6, index = 'ext', middle = 'ext', ring = 'ext',
     lm[4] = P(lm[8].x + 0.008, lm[8].y + 0.008);      // ~0.113 palm lengths (touching)
   } else if (pinch === 'near') {
     lm[4] = P(lm[8].x - 0.025, lm[8].y);              // ~0.25 palm lengths (slightly close, NOT touching)
+  } else if (pinch === 'middle') {
+    lm[4] = P(lm[12].x + 0.008, lm[12].y + 0.008);
+  } else if (pinch === 'pinky') {
+    lm[4] = P(lm[20].x + 0.008, lm[20].y + 0.008);
   } else {
     lm[4] = P(cx - 0.11, cy - 0.08);                  // open
   }
@@ -47,19 +53,18 @@ function run() {
 const count = (ev, type) => ev.filter(e => e.type === type).length;
 const last = (ev, type) => [...ev].reverse().find(e => e.type === type);
 
-// Index anchor (0.5*PIP + 0.3*DIP + 0.2*tip) of hand({cx,cy}) with extended index is (cx-0.03, cy-0.1465).
-// This pose lands it at screen centre.
-const C = { cx: 0.53, cy: 0.6465 };
+// Palm anchor of hand({cx,cy}) is (cx+0.0065, cy-0.07475). This pose lands it at screen centre.
+const C = { cx: 0.4935, cy: 0.57475 };
 const jitter = (lm, k) => lm.map(p => ({ x: p.x + Math.sin(k * 12.9) * 0.0015, y: p.y + Math.cos(k * 7.7) * 0.0015 }));
 const types = (ev) => ev.filter(e => e.type !== 'move').map(e => e.type).join(',');
 
-// 1. Index finger lands at centre
+// 1. Palm centre lands at screen centre
 {
   const r = run();
   r.wait(400, hand(C));
   const m = last(r.events, 'move');
-  ok(m && Math.abs(m.x - 960) < 3 && Math.abs(m.y - 540) < 3, `index finger lands at screen centre (${m && m.x},${m && m.y})`);
-  ok(r.info().anchor === 'index', 'always reports anchor=index');
+  ok(m && Math.abs(m.x - 960) < 3 && Math.abs(m.y - 540) < 3, `palm centre lands at screen centre (${m && m.x},${m && m.y})`);
+  ok(r.info().anchor === 'palm', 'tracks the palm');
 }
 
 // 2. Mirroring
@@ -71,13 +76,13 @@ const types = (ev) => ev.filter(e => e.type !== 'move').map(e => e.type).join(',
   ok(last(r.events, 'move').x > before + 100, 'mirrored: hand left in image -> cursor right on screen');
 }
 
-// 3. Still finger with landmark noise -> pointer stays still
+// 3. Still hand with noise -> pointer still
 {
   const r = run();
   r.wait(400, hand(C));
   const n = count(r.events, 'move');
   for (let k = 0; k < 120; k++) r.step(jitter(hand(C), k));
-  ok(count(r.events, 'move') - n === 0, 'noisy but still finger => zero cursor movement');
+  ok(count(r.events, 'move') - n === 0, 'noisy but still hand => zero cursor movement');
 }
 
 // 4. Smooth following
@@ -93,23 +98,19 @@ const types = (ev) => ev.filter(e => e.type !== 'move').map(e => e.type).join(',
   ok(maxStep < 60, `movement is smooth (max step ${maxStep.toFixed(1)}px)`);
 }
 
-// 5. Fingertip / DIP covered by other fingers (noisy landmarks) -> pointer stays near-still
+// 5. Any single finger curling / hiding never moves the pointer (no finger identity needed)
 {
   const r = run();
   r.wait(400, hand(C));
-  let maxDev = 0;
-  for (let k = 0; k < 150; k++) {
-    const lm = hand(C);
-    const n = Math.sin(k * 3.1) * 0.02, m = Math.cos(k * 5.3) * 0.02;
-    lm[8] = { x: lm[8].x + n, y: lm[8].y + m };
-    lm[7] = { x: lm[7].x + m * 0.6, y: lm[7].y + n * 0.6 };
-    r.step(lm);
-    const c = r.info().cursor; maxDev = Math.max(maxDev, Math.hypot(c.x - 960, c.y - 540));
-  }
-  ok(maxDev < 25, `covered/noisy fingertip barely moves the pointer (max dev ${maxDev.toFixed(1)}px)`);
+  const n = count(r.events, 'move');
+  r.wait(250, hand({ ...C, index: 'curl' }));
+  r.wait(250, hand({ ...C, middle: 'curl' }));
+  r.wait(250, hand({ ...C, index: 'curl', middle: 'curl' }));
+  r.wait(250, hand(C));
+  ok(count(r.events, 'move') === n && types(r.events) === '', 'curling index / middle never moves or presses');
 }
 
-// 6. One-frame tracking glitch (teleport) is ignored
+// 6. One-frame tracking teleport ignored
 {
   const r = run();
   r.wait(400, hand(C));
@@ -120,7 +121,7 @@ const types = (ev) => ev.filter(e => e.type !== 'move').map(e => e.type).join(',
   ok(Math.hypot(c.x - 960, c.y - 540) < 15, 'brief tracking teleport does not move the pointer');
 }
 
-// 7. Slightly close thumb + index does NOT press
+// 7. Slightly close thumb+index does NOT press
 {
   const r = run();
   r.wait(300, hand(C));
@@ -129,28 +130,36 @@ const types = (ev) => ev.filter(e => e.type !== 'move').map(e => e.type).join(',
   ok(types(r.events) === '', 'slightly close thumb+index does NOT press');
 }
 
-// 8. Pinch = down, release = up (a click)
+// 8. Pinch = down, release = up
 {
   const r = run();
   r.wait(300, hand(C));
   r.wait(150, hand({ ...C, pinch: true }));
-  ok(types(r.events) === 'down', 'pinch presses the button');
+  ok(types(r.events) === 'down', 'thumb+index pinch presses the button');
   r.wait(150, hand(C));
-  ok(types(r.events) === 'down,up', 'opening fingers releases it => normal click');
+  ok(types(r.events) === 'down,up', 'opening releases it => normal click');
 }
 
-// 9. Hold = button stays down, no extra events
+// 8b. Pinch works even with the other fingers relaxed/curled
+{
+  const r = run();
+  r.wait(300, hand({ ...C, middle: 'curl', ring: 'curl', pinky: 'curl' }));
+  r.wait(150, hand({ ...C, middle: 'curl', ring: 'curl', pinky: 'curl', pinch: true }));
+  r.wait(150, hand({ ...C, middle: 'curl', ring: 'curl', pinky: 'curl' }));
+  ok(types(r.events) === 'down,up', 'pinch works with other fingers curled');
+}
+
+// 9. Hold = button stays down
 {
   const r = run();
   r.wait(300, hand(C));
   r.wait(1500, hand({ ...C, pinch: true }));
-  ok(types(r.events) === 'down', 'holding pinch keeps button down (no spam, no early up)');
-  ok(r.info().mode === 'hold', 'mode reports hold');
+  ok(types(r.events) === 'down' && r.info().mode === 'hold', 'holding pinch keeps button down');
   r.wait(150, hand(C));
   ok(types(r.events) === 'down,up', 'release after hold => up');
 }
 
-// 10. Cursor frozen while pressing (small drift), no jump after release
+// 10. Cursor frozen while pressing, no jump after
 {
   const r = run();
   r.wait(400, hand(C));
@@ -164,7 +173,7 @@ const types = (ev) => ev.filter(e => e.type !== 'move').map(e => e.type).join(',
   ok(Math.hypot(after.x - before.x, after.y - before.y) < 15, 'no cursor jump after release');
 }
 
-// 11. Drag: pinch, hold, move hand, release
+// 11. Drag
 {
   const r = run();
   r.wait(400, hand(C));
@@ -181,7 +190,7 @@ const types = (ev) => ev.filter(e => e.type !== 'move').map(e => e.type).join(',
   ok(types(r.events) === 'down,up' && Math.abs(last(r.events, 'move').x - endX) < 20, 'release ends drag where it is');
 }
 
-// 12. One-frame release glitch mid-drag does not drop the button
+// 12. One-frame release glitch mid-hold does not drop the button
 {
   const r = run();
   r.wait(300, hand(C));
@@ -191,7 +200,7 @@ const types = (ev) => ev.filter(e => e.type !== 'move').map(e => e.type).join(',
   ok(types(r.events) === 'down', 'single open frame does not release the button');
 }
 
-// 13. Two taps => two down/up pairs
+// 13. Two taps
 {
   const r = run();
   r.wait(300, hand(C));
@@ -202,7 +211,7 @@ const types = (ev) => ev.filter(e => e.type !== 'move').map(e => e.type).join(',
   ok(types(r.events) === 'down,up,down,up', 'two pinch-release cycles => two clicks');
 }
 
-// 14. 2-frame noise does not press
+// 14. 2-frame noise
 {
   const r = run();
   r.wait(300, hand(C));
@@ -212,7 +221,7 @@ const types = (ev) => ev.filter(e => e.type !== 'move').map(e => e.type).join(',
   ok(types(r.events) === '', '2-frame pinch noise does not press');
 }
 
-// 15. Hand lost while button down -> button released (never stuck)
+// 15. Hand lost while pressed -> released
 {
   const r = run();
   r.wait(300, hand(C));
@@ -221,13 +230,75 @@ const types = (ev) => ev.filter(e => e.type !== 'move').map(e => e.type).join(',
   ok(types(r.events) === 'down,up', 'losing the hand while pressed releases the button');
 }
 
-// 16. Hand lost and reacquired cleanly
+// 16. Reacquire
 {
   const r = run();
   r.wait(300, hand(C));
   r.wait(400, null);
   r.wait(300, hand({ cx: 0.45, cy: 0.60 }));
-  ok(types(r.events) === '' && count(r.events, 'move') > 0, 'hand lost and reacquired cleanly with no phantom press');
+  ok(types(r.events) === '' && count(r.events, 'move') > 0, 'hand lost and reacquired cleanly');
+}
+
+// 17. Right click: thumb + middle tap
+{
+  const r = run();
+  r.wait(400, hand(C));
+  const n = count(r.events, 'move');
+  r.wait(150, hand({ ...C, pinch: 'middle' }));
+  ok(types(r.events) === '', 'thumb+middle does not press the left button');
+  r.wait(150, hand(C));
+  ok(types(r.events) === 'rclick' && count(r.events, 'move') === n, 'thumb+middle tap => one right click, pointer still');
+}
+
+// 17b. Long thumb+middle hold cancels (no right click)
+{
+  const r = run();
+  r.wait(300, hand(C));
+  r.wait(1500, hand({ ...C, pinch: 'middle' }));
+  r.wait(150, hand(C));
+  ok(types(r.events) === '', 'long thumb+middle hold does not right click');
+}
+
+// 18. Scroll: thumb + pinky hold, move hand down
+{
+  const r = run();
+  r.wait(400, hand(C));
+  const n = count(r.events, 'move');
+  r.wait(150, hand({ ...C, pinch: 'pinky' }));
+  for (let k = 1; k <= 30; k++) r.step(hand({ ...C, cy: C.cy + k * 0.004, pinch: 'pinky' }));
+  const down = r.events.filter(e => e.type === 'scroll').reduce((s, e) => s + e.amount, 0);
+  ok(down > 5, `hand down while pinky-pinch scrolls down (${down} notches)`);
+  for (let k = 30; k >= 0; k--) r.step(hand({ ...C, cy: C.cy + k * 0.004, pinch: 'pinky' }));
+  const total = r.events.filter(e => e.type === 'scroll').reduce((s, e) => s + e.amount, 0);
+  ok(total < down, 'moving back up scrolls back up');
+  ok(count(r.events, 'move') === n && count(r.events, 'down') === 0, 'scroll does not move the cursor or press');
+}
+
+// 19. Fist = clutch: pointer pauses, hand can be repositioned, cursor continues from where it was
+{
+  const r = run();
+  r.wait(400, hand(C));
+  const hold = last(r.events, 'move');
+  r.wait(150, hand({ ...C, fist: true }));
+  ok(r.info().mode === 'clutch', 'fist enters clutch (paused)');
+  const n = count(r.events, 'move');
+  for (let k = 1; k <= 40; k++) r.step(hand({ ...C, cx: C.cx - k * 0.003, cy: C.cy + k * 0.002, fist: true }));
+  ok(count(r.events, 'move') === n, 'moving the fist does not move the pointer');
+  const moved = { cx: C.cx - 0.12, cy: C.cy + 0.08 };
+  r.wait(300, hand(moved));
+  const after = last(r.events, 'move');
+  ok(Math.hypot(after.x - hold.x, after.y - hold.y) < 15, 'opening the hand elsewhere: no jump, cursor stays where it was');
+  r.wait(500, hand({ ...moved, cx: moved.cx - 0.05 }));
+  ok(last(r.events, 'move').x > hold.x + 100, 'then moving the hand moves the cursor relatively');
+  ok(types(r.events) === '', 'clutch never presses anything');
+}
+
+// 20. Fist with thumb resting on curled index does not press
+{
+  const r = run();
+  r.wait(300, hand(C));
+  r.wait(300, hand({ ...C, fist: true, pinch: true }));
+  ok(types(r.events) === '', 'fist (thumb on fingers) is not a click');
 }
 
 console.log(failures ? `\n${failures} FAILED` : '\nall passed');

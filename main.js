@@ -82,6 +82,8 @@ async function perform(ev) {
     case 'down': isDown = true; return mouse.pressButton(Button.LEFT);
     case 'up': isDown = false; return mouse.releaseButton(Button.LEFT);
     case 'click': return mouse.click(Button.LEFT);
+    case 'rclick': return mouse.click(Button.RIGHT);
+    case 'scroll': return ev.amount > 0 ? mouse.scrollDown(ev.amount) : mouse.scrollUp(-ev.amount);
   }
 }
 

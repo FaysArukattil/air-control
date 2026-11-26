@@ -70,12 +70,12 @@ async function start() {
     return msg('Hand model failed to load: ' + e.message + '. Run "npm run model" to download models/hand_landmarker.task.', true);
   }
   setBadge(true);
-  if (nutOk) msg('Ready. Point with your index finger to move. Pinch thumb + index = mouse down (release = click); keep holding and move to drag.');
+  if (nutOk) msg('Ready. Move your hand to steer. Thumb+index = click (hold to drag), thumb+middle = right click, thumb+pinky = scroll, fist = pause to reposition.');
   loop();
 }
 
-const MODE_LABEL = { 'no hand': 'No hand', point: 'Tracking (Index)', pinch: 'Aiming…', hold: 'Mouse DOWN', drag: 'Dragging' };
-const MODE_COLOR = { pinch: '#fbbf24', hold: '#f87171', drag: '#f87171', point: '#4ade80', 'no hand': '#8a95a5' };
+const MODE_LABEL = { 'no hand': 'No hand', point: 'Moving (Palm)', pinch: 'Aiming…', hold: 'Left DOWN', drag: 'Dragging', rhold: 'Right click', scroll: 'Scrolling', clutch: 'Paused (Fist)' };
+const MODE_COLOR = { pinch: '#fbbf24', hold: '#f87171', drag: '#f87171', rhold: '#c084fc', scroll: '#38bdf8', clutch: '#8a95a5', point: '#4ade80', 'no hand': '#8a95a5' };
 let lastVideoTime = -1;
 
 function loop() {
@@ -99,19 +99,19 @@ function draw(lm, info) {
     const du = new window.DrawingUtils(ctx);
     du.drawConnectors(lm, window.HandLandmarkerClass.HAND_CONNECTIONS, { color: color + 'aa', lineWidth: 2 });
     du.drawLandmarks(lm, { color, lineWidth: 1, radius: 2 });
-    // Tracking ring: the index-finger anchor that steers the cursor
-    const anchor = info.anchorPt || lm[8];
+    // Tracking ring: the palm-centre anchor that steers the cursor
+    const anchor = info.anchorPt || lm[12];
     ctx.beginPath();
     ctx.arc(anchor.x * canvas.width, anchor.y * canvas.height, 9, 0, 7);
     ctx.strokeStyle = color;
     ctx.lineWidth = 3;
     ctx.stroke();
-    // Thumb + index tips for click feedback
-    for (const idx of [4, 8]) {
+    // Thumb + index / middle / pinky fingertips for click feedback
+    for (const idx of [4, 8, 12, 20]) {
       const p = lm[idx];
       ctx.beginPath();
       ctx.arc(p.x * canvas.width, p.y * canvas.height, 5, 0, 7);
-      ctx.fillStyle = (info.mode === 'pinch' || info.mode === 'hold' || info.mode === 'drag') ? color : '#ffffffaa';
+      ctx.fillStyle = ['pinch', 'hold', 'drag', 'rhold', 'scroll'].includes(info.mode) ? color : '#ffffffaa';
       ctx.fill();
     }
   }

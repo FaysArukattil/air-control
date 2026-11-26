@@ -1,46 +1,59 @@
 // Gesture engine: turns MediaPipe hand landmarks into mouse intents.
 // Pure JS, no DOM, no Electron, so it runs in the renderer AND in Node tests.
 //
-//   MOVE   index finger only (PIP/DIP/tip blend; the base of the finger is weighted most, so it
-//          stays steady when the tip is covered by other fingers). Never switches to the palm.
-//   PRESS  thumb + index touch -> mouse DOWN (cursor is frozen so it lands where you aimed)
-//   HOLD   keep touching -> button stays held; move your hand past a small threshold to DRAG
-//   RELEASE thumb + index separate -> mouse UP. A quick pinch + release is a normal click.
+// Design (based on what other hand-mouse projects and mid-air research converge on):
+//
+//   MOVE      the PALM (wrist + 4 knuckles). It does not depend on telling fingers apart, so it
+//             can't get confused by curled / hidden / overlapping fingers.
+//   CLUTCH    make a FIST = "lift the mouse". The cursor stops; move your hand back to a relaxed
+//             spot, open it, and the cursor continues from where it was (relative, trackpad style).
+//             This is what lets you work with a low, resting arm instead of holding it up.
+//   LEFT      thumb + INDEX pinch  -> mouse DOWN, release -> UP (quick = click, hold + move = drag)
+//   RIGHT     thumb + MIDDLE pinch, quick tap -> right click
+//   SCROLL    thumb + PINKY pinch, hold, move hand up/down -> scroll
+//
+// The cursor freezes as your fingers close, so a pinch never nudges the pointer.
 //
 // Landmarks are MediaPipe's 21 points, normalized 0..1 in the camera image:
-//   0 wrist | 4 thumb tip | 5 index MCP | 6 PIP | 7 DIP | 8 index tip | 9 middle MCP
+//   0 wrist | 4 thumb tip | 5/9/13/17 knuckles | 8/12/16/20 index/middle/ring/pinky tips
 
 const dist = (a, b, asp) => Math.hypot((a.x - b.x) * asp, a.y - b.y);
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
 export const DEFAULTS = {
-  // cursor mapping: camera active zone -> full screen
-  sensitivity: 1.0,        // >1 = smaller hand movement covers the screen
-  zoneHalfW: 0.24,         // half-width of active zone at sensitivity 1
-  zoneHalfH: 0.18,
+  // cursor mapping: camera active zone -> full screen (smaller zone = less arm travel)
+  sensitivity: 1.0,
+  zoneHalfW: 0.18,
+  zoneHalfH: 0.13,
   // One Euro smoothing. Lower minCutoff = steadier when slow.
   minCutoff: 0.8,
   beta: 0.015,
   // Stillness: the cursor ignores target changes smaller than this (screen px).
   deadzonePx: 9,
-  // Re-sync speed of the click-freeze offset (0..1 per moving frame)
-  resync: 0.03,
-  // pinch = thumb tip <-> index tip distance divided by palm length
-  pinchClose: 0.18,        // must touch properly (not just slightly close)
-  pinchOpen: 0.36,         // must separate past this to complete click & re-arm
-  pinchFreeze: 0.30,       // cursor freezes once fingers are closer than this
-  pinchConfirmFrames: 3,   // consecutive touching frames before the button goes down
-  releaseConfirmFrames: 2, // consecutive open frames before the button goes up (stops accidental drops mid-drag)
+  resync: 0,               // 0 = pure relative/clutch behaviour (offset is kept)
+  // pinch = thumb tip <-> fingertip distance divided by palm length
+  pinchClose: 0.18,        // must touch properly
+  pinchOpen: 0.36,         // must separate past this to release
+  pinchFreeze: 0.30,       // cursor freezes once thumb is closer than this to index/middle
+  pinchMargin: 0.05,       // a finger must beat the index by this much to win (index = default)
+  pinchConfirmFrames: 3,
+  releaseConfirmFrames: 2,
   dragStartPx: 35,         // while held, hand must move this far before the cursor starts dragging
+  rightClickMaxMs: 900,    // thumb+middle held longer than this cancels (no right click)
+  scrollStepPx: 45,        // hand travel (screen px) per scroll notch
+  // fist (clutch): finger tip distance / knuckle distance from the wrist
+  fistEnter: 1.10,         // all four fingers below this = fist
+  fistExit: 1.30,          // index or middle above this = hand open again
+  fistFrames: 3,
   glitchJump: 0.10,        // single-frame anchor jump (normalized) treated as a tracking glitch
-  glitchMaxFrames: 3,      // ...but only ignored for this many frames in a row
-  freezeMs: 120,           // cursor stays frozen briefly after releasing
+  glitchMaxFrames: 3,
+  freezeMs: 120,           // cursor stays frozen briefly after release / un-clutch
   lostGraceMs: 200,        // tolerate brief detection dropouts
 };
 
-// Index-finger anchor. PIP (6) is weighted most: it stays reliable when the fingertip is
-// partly hidden behind other fingers and barely moves when you pinch with the thumb.
-const ANCHOR_POINTS = [[6, 0.5], [7, 0.3], [8, 0.2]];
+// Palm-centre anchor: none of these points move when fingers curl, hide, or pinch.
+const ANCHOR_POINTS = [[0, 0.2], [5, 0.2], [9, 0.25], [13, 0.2], [17, 0.15]];
+const FINGERS = [[8, 5], [12, 9], [16, 13], [20, 17]];   // [tip, mcp]
 
 // ---------- One Euro filter (Casiez et al.) ----------
 class LowPass {
@@ -91,12 +104,18 @@ export class GestureEngine {
     this.pos = null;                 // smoothed absolute target (screen px)
     this.cf = null;                  // float cursor position
     this.cursor = null;              // last emitted (rounded) cursor
-    this.off = { x: 0, y: 0 };       // offset that keeps the cursor seamless across click freezes
-    this.pinched = false;            // mouse button is held down
+    this.off = { x: 0, y: 0 };       // relative offset (kept across clutch / click freezes)
+    this.kind = null;                // active pinch: 'left' | 'right' | 'scroll' | null
+    this.pinched = false;
     this.dragging = false;
     this.pressPos = null;
+    this.pressT = 0;
+    this.scrollRef = 0;
+    this.candKind = null;
     this.pinchFrames = 0;
     this.openFrames = 0;
+    this.fist = false;
+    this.fistFrames = 0;
     this.freezeUntil = 0;
     this.lastAnchor = null;
     this.glitchFrames = 0;
@@ -104,34 +123,35 @@ export class GestureEngine {
 
   _lostHand() {
     if (this.lost) return;
-    if (this.pinched) this.emit({ type: 'up' });   // never leave the button stuck down
+    if (this.kind === 'left') this.emit({ type: 'up' });   // never leave the button stuck down
     this._reset();
     this.lost = true;
   }
 
   _emitCursor() {
-    const x = Math.round(clamp(this.cf.x, 0, this.screen.w - 1));
-    const y = Math.round(clamp(this.cf.y, 0, this.screen.h - 1));
+    const x = Math.round(this.cf.x), y = Math.round(this.cf.y);
     if (this.cursor && this.cursor.x === x && this.cursor.y === y) return;
     this.cursor = { x, y };
     this.emit({ type: 'move', x, y });
   }
 
-  // Move the cursor toward the target, but only once it leaves the dead zone.
-  // Inside the dead zone the cursor does not move at all (hand still => pointer still).
+  // Move toward the target only once it leaves the dead zone (hand still => pointer still).
   _follow(target) {
-    if (!this.cf) { this.cf = { x: target.x, y: target.y }; this._emitCursor(); return; }
+    const W = this.screen.w - 1, H = this.screen.h - 1;
+    if (!this.cf) { this.cf = { x: clamp(target.x, 0, W), y: clamp(target.y, 0, H) }; this._emitCursor(); return; }
     const dx = target.x - this.cf.x, dy = target.y - this.cf.y;
     const d = Math.hypot(dx, dy);
     const dz = this.o.deadzonePx;
     if (d <= dz) return;
-    const k = (d - dz) / d;          // stop at the edge of the dead zone: no jump, no lag spike
-    this.cf.x += dx * k;
-    this.cf.y += dy * k;
-    // while genuinely moving, slowly blend back to the true absolute mapping
-    this.off.x *= 1 - this.o.resync;
-    this.off.y *= 1 - this.o.resync;
+    const k = (d - dz) / d;
+    this.cf.x = clamp(this.cf.x + dx * k, 0, W);
+    this.cf.y = clamp(this.cf.y + dy * k, 0, H);
+    if (this.o.resync) { this.off.x *= 1 - this.o.resync; this.off.y *= 1 - this.o.resync; }
     this._emitCursor();
+  }
+
+  _rebase() {
+    if (this.cf) { this.off.x = this.cf.x - this.pos.x; this.off.y = this.cf.y - this.pos.y; }
   }
 
   _info(mode, extra = {}) {
@@ -159,13 +179,14 @@ export class GestureEngine {
 
     const lm = hands[0];
     const d = (i, j) => dist(lm[i], lm[j], aspect);
-    const hs = Math.max(d(0, 9), 1e-4);       // palm length (wrist to middle MCP)
-    const pinchD = d(4, 8) / hs;              // thumb tip <-> index tip normalized by palm length
+    const hs = Math.max(d(0, 9), 1e-4);                 // palm length
+    const dI = d(4, 8) / hs, dM = d(4, 12) / hs, dP = d(4, 20) / hs;
+    const ratios = FINGERS.map(([tip, mcp]) => d(0, tip) / Math.max(d(0, mcp), 1e-4));
+    const curledAll = ratios.every((r) => r < o.fistEnter);
 
-    // Index-finger anchor (always the same finger, no switching).
+    // ---- palm anchor + glitch guard ----
     let ax = 0, ay = 0;
     for (const [i, w] of ANCHOR_POINTS) { ax += lm[i].x * w; ay += lm[i].y * w; }
-    // Glitch guard: a partly covered finger can make the model teleport for a frame or two.
     if (this.lastAnchor) {
       const jump = Math.hypot((ax - this.lastAnchor.x) * aspect, ay - this.lastAnchor.y);
       if (jump > o.glitchJump && this.glitchFrames < o.glitchMaxFrames) {
@@ -186,52 +207,80 @@ export class GestureEngine {
       y: this.fy.filter(ny * this.screen.h, ts),
     };
 
-    // --- Press / hold / release ---
+    // ---- clutch (fist) ----
+    if (!this.fist) {
+      this.fistFrames = (!this.pinched && curledAll) ? this.fistFrames + 1 : 0;
+      if (this.fistFrames >= o.fistFrames) this.fist = true;
+    } else if (ratios[0] > o.fistExit || ratios[1] > o.fistExit) {
+      this.fist = false;
+      this.fistFrames = 0;
+      this.freezeUntil = t + o.freezeMs;
+    }
+
+    // ---- pinch: left / right / scroll ----
     const closeThr = o.pinchClose;
     const openThr = Math.max(o.pinchOpen, closeThr * 1.6);
     const freezeThr = Math.min(Math.max(o.pinchFreeze, closeThr * 1.3), openThr * 0.95);
+    const distOf = { left: dI, right: dM, scroll: dP };
 
     if (this.pinched) {
-      this.openFrames = pinchD > openThr ? this.openFrames + 1 : 0;
+      this.openFrames = distOf[this.kind] > openThr ? this.openFrames + 1 : 0;
       if (this.openFrames >= o.releaseConfirmFrames) {
-        this.pinched = false;
-        this.dragging = false;
-        this.pressPos = null;
-        this.pinchFrames = 0;
-        this.openFrames = 0;
+        const kind = this.kind;
+        this.pinched = false; this.kind = null; this.dragging = false; this.pressPos = null;
+        this.pinchFrames = 0; this.openFrames = 0; this.candKind = null;
         this.freezeUntil = t + o.freezeMs;
-        this.emit({ type: 'up' });
+        if (kind === 'left') this.emit({ type: 'up' });
+        else if (kind === 'right' && t - this.pressT <= o.rightClickMaxMs) this.emit({ type: 'rclick' });
       }
     } else {
-      this.pinchFrames = pinchD < closeThr ? this.pinchFrames + 1 : 0;
+      let kind = 'left', best = dI;                       // index wins unless another clearly beats it
+      if (dM + o.pinchMargin < best) { kind = 'right'; best = dM; }
+      if (dP + o.pinchMargin < best) { kind = 'scroll'; best = dP; }
+      const blocked = this.fist || curledAll;             // a fist is not a pinch
+      if (!blocked && best < closeThr) {
+        this.pinchFrames = kind === this.candKind ? this.pinchFrames + 1 : 1;
+        this.candKind = kind;
+      } else { this.pinchFrames = 0; this.candKind = null; }
+
       if (this.pinchFrames >= o.pinchConfirmFrames) {
-        this.pinched = true;
-        this.dragging = false;
-        this.openFrames = 0;
+        this.pinched = true; this.kind = kind; this.dragging = false; this.openFrames = 0;
         this.pressPos = { x: this.pos.x, y: this.pos.y };
+        this.pressT = t;
+        this.scrollRef = this.pos.y;
         if (!this.cf) this._follow(this.pos);
-        this.emit({ type: 'down' });
+        if (kind === 'left') this.emit({ type: 'down' });
       }
     }
 
-    // Held long enough + moved far enough -> start dragging (cursor continues from where it is)
-    if (this.pinched && !this.dragging && this.pressPos &&
+    // left-hold + enough hand travel -> drag (cursor continues from where it is)
+    if (this.kind === 'left' && !this.dragging && this.pressPos &&
       Math.hypot(this.pos.x - this.pressPos.x, this.pos.y - this.pressPos.y) > o.dragStartPx) {
       this.dragging = true;
-      if (this.cf) { this.off.x = this.cf.x - this.pos.x; this.off.y = this.cf.y - this.pos.y; }
+      this._rebase();
     }
 
-    // --- Move ---
-    // Frozen while the fingers close / touch / just released (until a drag starts), so pressing
-    // can never nudge the pointer. Frozen frames keep re-basing the offset => no jump afterwards.
-    const frozen = !this.dragging && (this.pinched || pinchD < freezeThr || t < this.freezeUntil);
-    if (frozen) {
-      if (this.cf) { this.off.x = this.cf.x - this.pos.x; this.off.y = this.cf.y - this.pos.y; }
-    } else {
-      this._follow({ x: this.pos.x + this.off.x, y: this.pos.y + this.off.y });
+    // scroll: hand travel -> wheel notches (cursor stays put)
+    if (this.kind === 'scroll') {
+      const steps = Math.trunc((this.pos.y - this.scrollRef) / o.scrollStepPx);
+      if (steps !== 0) {
+        this.scrollRef += steps * o.scrollStepPx;
+        this.emit({ type: 'scroll', amount: steps });     // + = down, - = up
+      }
     }
 
-    const mode = this.dragging ? 'drag' : this.pinched ? 'hold' : frozen ? 'pinch' : 'point';
-    return this._info(mode, { present: true, pinchD, anchor: 'index', anchorPt });
+    // ---- move ----
+    const approaching = Math.min(dI, dM) < freezeThr;
+    const frozen = this.fist || (!this.dragging && (this.pinched || approaching || t < this.freezeUntil));
+    if (frozen) this._rebase();
+    else this._follow({ x: this.pos.x + this.off.x, y: this.pos.y + this.off.y });
+
+    const mode = this.fist ? 'clutch'
+      : this.dragging ? 'drag'
+        : this.kind === 'left' ? 'hold'
+          : this.kind === 'right' ? 'rhold'
+            : this.kind === 'scroll' ? 'scroll'
+              : frozen ? 'pinch' : 'point';
+    return this._info(mode, { present: true, pinchD: dI, anchor: 'palm', anchorPt });
   }
 }
