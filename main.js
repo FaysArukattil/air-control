@@ -198,19 +198,25 @@ async function showOsd(target, level) {
     osd = new BrowserWindow({
       width: 280, height: 64, frame: false, transparent: true, alwaysOnTop: true, focusable: false,
       skipTaskbar: true, resizable: false, hasShadow: false, show: false,
+      ...(process.platform === 'darwin' ? { type: 'panel' } : {}),
       webPreferences: { contextIsolation: true },
     });
-    osd.setIgnoreMouseEvents(true);
-    osd.setAlwaysOnTop(true, 'screen-saver');
+    osd.setIgnoreMouseEvents(true, { forward: true });
+    osd.setAlwaysOnTop(true, 'screen-saver', 1);
+    if (osd.setVisibleOnAllWorkspaces) {
+      osd.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+    }
     osd.on('closed', () => { osd = null; });
     osdReady = osd.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(OSD_HTML));
   }
   await osdReady;
   if (!osd) return;
-  const wa = eScreen.getPrimaryDisplay().workArea;
+  const wa = eScreen.getDisplayNearestPoint(eScreen.getCursorScreenPoint()).workArea;
   osd.setPosition(Math.round(wa.x + (wa.width - 280) / 2), Math.round(wa.y + wa.height - 120));
   await osd.webContents.executeJavaScript(`window.set(${JSON.stringify(target)},${Math.round(level)})`);
+  osd.setAlwaysOnTop(true, 'screen-saver', 1);
   osd.showInactive();
+  osd.moveTop();
   clearTimeout(osdTimer);
   osdTimer = setTimeout(() => osd && osd.hide(), 1200);
 }
