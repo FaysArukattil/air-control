@@ -4,7 +4,10 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 
-let nut = null;                       // loaded lazily so the UI still opens if the native module is missing
+let nut = null;
+let libnut = null;                   // raw native lib, used for real drag events while the button is held
+let isDown = false;
+// loaded lazily so the UI still opens if the native module is missing
 let win = null;
 let screenSize = { w: 1920, h: 1080 };
 
@@ -36,6 +39,7 @@ function startServer() {
 async function loadNut() {
   try {
     nut = require('@nut-tree-fork/nut-js');
+    try { libnut = require('@nut-tree-fork/libnut/dist/import_libnut').libnut; } catch { libnut = null; }
     nut.mouse.config.autoDelayMs = 0;
     nut.keyboard.config.autoDelayMs = 0;
     screenSize = { w: await nut.screen.width(), h: await nut.screen.height() };
@@ -46,19 +50,44 @@ async function loadNut() {
   }
 }
 
-// Injection must stay in order (move before click), so chain everything.
-let chain = Promise.resolve();
+// Injection stays in order (move before click), but consecutive moves are coalesced:
+// only the newest position matters, so the pointer never lags behind a backlog.
+const queue = [];
+let busy = false;
 function inject(ev) {
-  chain = chain.then(() => perform(ev)).catch((e) => console.error('inject error', ev.type, e.message));
+  const lastQ = queue[queue.length - 1];
+  if (ev.type === 'move' && lastQ && lastQ.type === 'move') queue[queue.length - 1] = ev;
+  else queue.push(ev);
+  if (!busy) drain();
+}
+async function drain() {
+  busy = true;
+  while (queue.length) {
+    const ev = queue.shift();
+    try { await perform(ev); } catch (e) { console.error('inject error', ev.type, e.message); }
+  }
+  busy = false;
 }
 
 async function perform(ev) {
   if (!nut) return;
   const { mouse, Button, Point } = nut;
   switch (ev.type) {
-    case 'move':  return mouse.setPosition(new Point(Math.round(ev.x), Math.round(ev.y)));
+    case 'move': {
+      const x = Math.round(ev.x), y = Math.round(ev.y);
+      // With the button held, emit real "drag" events (plain moves don't drag on macOS / some apps).
+      if (isDown && libnut && libnut.dragMouse) { try { return libnut.dragMouse(x, y); } catch { } }
+      return mouse.setPosition(new Point(x, y));
+    }
+    case 'down': isDown = true; return mouse.pressButton(Button.LEFT);
+    case 'up': isDown = false; return mouse.releaseButton(Button.LEFT);
     case 'click': return mouse.click(Button.LEFT);
   }
+}
+
+// Never leave the OS mouse button stuck down when the app closes.
+async function releaseIfDown() {
+  if (isDown && nut) { isDown = false; try { await nut.mouse.releaseButton(nut.Button.LEFT); } catch { } }
 }
 
 // ---------- permissions ----------
@@ -101,4 +130,5 @@ ipcMain.on('input', (_e, ev) => inject(ev));
 ipcMain.on('pin', (_e, v) => win && win.setAlwaysOnTop(!!v, 'floating'));
 
 app.whenReady().then(createWindow);
+app.on('before-quit', () => { releaseIfDown(); });
 app.on('window-all-closed', () => app.quit());

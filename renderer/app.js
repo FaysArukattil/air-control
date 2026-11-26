@@ -4,20 +4,20 @@ const $ = (id) => document.getElementById(id);
 const video = $('video'), canvas = $('overlay'), ctx = canvas.getContext('2d');
 const msg = (text, err = false) => { $('msg').textContent = text; $('msg').className = err ? 'err' : ''; };
 
-const bridge = window.air || { send() {}, setPinned() {}, onInit() {} };
+const bridge = window.air || { send() { }, setPinned() { }, onInit() { } };
 let screenSize = { w: screen.width, h: screen.height };
 let engine = null, landmarker = null, nutOk = true;
 
 // ---------- settings (persisted) ----------
-const KEY = 'air-control-settings-v2';
+const KEY = 'air-control-settings-v3';
 const SETTINGS = { sensitivity: 1, smooth: 1.2, pinch: DEFAULTS.pinchClose, pin: true };
-try { Object.assign(SETTINGS, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch {}
+try { Object.assign(SETTINGS, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch { }
 
 function applySettings() {
   const s = SETTINGS;
-  if (engine) engine.configure({ sensitivity: s.sensitivity, minCutoff: s.smooth, pinchClose: s.pinch, pinchOpen: Math.max(DEFAULTS.pinchOpen, s.pinch * 1.6) });
+  if (engine) engine.configure({ sensitivity: s.sensitivity, minCutoff: 0.96 / s.smooth, pinchClose: s.pinch, pinchOpen: Math.max(DEFAULTS.pinchOpen, s.pinch * 1.6) });
   bridge.setPinned(s.pin);
-  try { localStorage.setItem(KEY, JSON.stringify(s)); } catch {}
+  try { localStorage.setItem(KEY, JSON.stringify(s)); } catch { }
 }
 for (const [id, key] of [['sensitivity', 'sensitivity'], ['smooth', 'smooth'], ['pinch', 'pinch']]) {
   const el = $(id); el.value = SETTINGS[key]; el.nextElementSibling.textContent = SETTINGS[key];
@@ -25,7 +25,7 @@ for (const [id, key] of [['sensitivity', 'sensitivity'], ['smooth', 'smooth'], [
 }
 $('pin').checked = SETTINGS.pin; $('pin').onchange = (e) => { SETTINGS.pin = e.target.checked; applySettings(); };
 $('reset').onclick = () => {
-  Object.assign(SETTINGS, { sensitivity: DEFAULTS.sensitivity, smooth: DEFAULTS.minCutoff, pinch: DEFAULTS.pinchClose, pin: true });
+  Object.assign(SETTINGS, { sensitivity: DEFAULTS.sensitivity, smooth: 1.2, pinch: DEFAULTS.pinchClose, pin: true });
   for (const [id, key] of [['sensitivity', 'sensitivity'], ['smooth', 'smooth'], ['pinch', 'pinch']]) { $(id).value = SETTINGS[key]; $(id).nextElementSibling.textContent = SETTINGS[key]; }
   $('pin').checked = true; applySettings();
 };
@@ -70,12 +70,12 @@ async function start() {
     return msg('Hand model failed to load: ' + e.message + '. Run "npm run model" to download models/hand_landmarker.task.', true);
   }
   setBadge(true);
-  if (nutOk) msg('Ready. Point with your index finger to move, touch thumb + index properly and release to click.');
+  if (nutOk) msg('Ready. Point with your index finger to move. Pinch thumb + index = mouse down (release = click); keep holding and move to drag.');
   loop();
 }
 
-const MODE_LABEL = { 'no hand': 'No hand', point: 'Moving (Index)', hand: 'Moving (Hand)', pinch: 'Click' };
-const MODE_COLOR = { pinch: '#fbbf24', point: '#4ade80', hand: '#60a5fa', 'no hand': '#8a95a5' };
+const MODE_LABEL = { 'no hand': 'No hand', point: 'Tracking (Index)', pinch: 'Aiming…', hold: 'Mouse DOWN', drag: 'Dragging' };
+const MODE_COLOR = { pinch: '#fbbf24', hold: '#f87171', drag: '#f87171', point: '#4ade80', 'no hand': '#8a95a5' };
 let lastVideoTime = -1;
 
 function loop() {
@@ -99,8 +99,8 @@ function draw(lm, info) {
     const du = new window.DrawingUtils(ctx);
     du.drawConnectors(lm, window.HandLandmarkerClass.HAND_CONNECTIONS, { color: color + 'aa', lineWidth: 2 });
     du.drawLandmarks(lm, { color, lineWidth: 1, radius: 2 });
-    // Active tracking ring: index tip (lm[8]) when visible, palm center (lm[9]) on hand fallback
-    const anchor = info.anchor === 'index' ? lm[8] : lm[9];
+    // Tracking ring: the index-finger anchor that steers the cursor
+    const anchor = info.anchorPt || lm[8];
     ctx.beginPath();
     ctx.arc(anchor.x * canvas.width, anchor.y * canvas.height, 9, 0, 7);
     ctx.strokeStyle = color;
@@ -111,7 +111,7 @@ function draw(lm, info) {
       const p = lm[idx];
       ctx.beginPath();
       ctx.arc(p.x * canvas.width, p.y * canvas.height, 5, 0, 7);
-      ctx.fillStyle = info.mode === 'pinch' ? '#fbbf24' : '#ffffffaa';
+      ctx.fillStyle = (info.mode === 'pinch' || info.mode === 'hold' || info.mode === 'drag') ? color : '#ffffffaa';
       ctx.fill();
     }
   }

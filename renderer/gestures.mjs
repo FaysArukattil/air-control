@@ -1,13 +1,14 @@
 // Gesture engine: turns MediaPipe hand landmarks into mouse intents.
 // Pure JS, no DOM, no Electron, so it runs in the renderer AND in Node tests.
 //
-// Two controls only:
-//   1. MOVE   index fingertip when visible, seamlessly falling back to palm movement
-//             (with zero jump) if the index finger isn't visible/extended
-//   2. CLICK  thumb + index must touch properly, then back out -> single left click
+//   MOVE   index finger only (PIP/DIP/tip blend; the base of the finger is weighted most, so it
+//          stays steady when the tip is covered by other fingers). Never switches to the palm.
+//   PRESS  thumb + index touch -> mouse DOWN (cursor is frozen so it lands where you aimed)
+//   HOLD   keep touching -> button stays held; move your hand past a small threshold to DRAG
+//   RELEASE thumb + index separate -> mouse UP. A quick pinch + release is a normal click.
 //
 // Landmarks are MediaPipe's 21 points, normalized 0..1 in the camera image:
-//   0 wrist | 4 thumb tip | 5/8 index mcp/tip | 9 middle MCP (palm center)
+//   0 wrist | 4 thumb tip | 5 index MCP | 6 PIP | 7 DIP | 8 index tip | 9 middle MCP
 
 const dist = (a, b, asp) => Math.hypot((a.x - b.x) * asp, a.y - b.y);
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -15,22 +16,31 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 export const DEFAULTS = {
   // cursor mapping: camera active zone -> full screen
   sensitivity: 1.0,        // >1 = smaller hand movement covers the screen
-  zoneHalfW: 0.28,         // half-width of active zone at sensitivity 1
-  zoneHalfH: 0.22,
+  zoneHalfW: 0.24,         // half-width of active zone at sensitivity 1
+  zoneHalfH: 0.18,
   // One Euro smoothing. Lower minCutoff = steadier when slow.
-  minCutoff: 1.2,
-  beta: 0.025,
-  // index visibility threshold: |wrist->tip| / |wrist->mcp|
-  indexUp: 1.35,           // above this = index finger is visible & steering
+  minCutoff: 0.8,
+  beta: 0.015,
+  // Stillness: the cursor ignores target changes smaller than this (screen px).
+  deadzonePx: 9,
+  // Re-sync speed of the click-freeze offset (0..1 per moving frame)
+  resync: 0.03,
   // pinch = thumb tip <-> index tip distance divided by palm length
   pinchClose: 0.18,        // must touch properly (not just slightly close)
   pinchOpen: 0.36,         // must separate past this to complete click & re-arm
-  pinchConfirmFrames: 3,   // consecutive touching frames to filter noise
-  clickCooldownMs: 200,    // minimum time between clicks
-  freezeMs: 100,           // brief cursor freeze after releasing a click
-  rollbackMs: 90,          // rewind cursor slightly when fingers start pinching
+  pinchFreeze: 0.30,       // cursor freezes once fingers are closer than this
+  pinchConfirmFrames: 3,   // consecutive touching frames before the button goes down
+  releaseConfirmFrames: 2, // consecutive open frames before the button goes up (stops accidental drops mid-drag)
+  dragStartPx: 35,         // while held, hand must move this far before the cursor starts dragging
+  glitchJump: 0.10,        // single-frame anchor jump (normalized) treated as a tracking glitch
+  glitchMaxFrames: 3,      // ...but only ignored for this many frames in a row
+  freezeMs: 120,           // cursor stays frozen briefly after releasing
   lostGraceMs: 200,        // tolerate brief detection dropouts
 };
+
+// Index-finger anchor. PIP (6) is weighted most: it stays reliable when the fingertip is
+// partly hidden behind other fingers and barely moves when you pinch with the thumb.
+const ANCHOR_POINTS = [[6, 0.5], [7, 0.3], [8, 0.2]];
 
 // ---------- One Euro filter (Casiez et al.) ----------
 class LowPass {
@@ -78,29 +88,50 @@ export class GestureEngine {
   _reset() {
     this.fx = new OneEuro(this.o.minCutoff, this.o.beta);
     this.fy = new OneEuro(this.o.minCutoff, this.o.beta);
-    this.pos = null;
-    this.cursor = null;
-    this.hist = [];
-    this.tipOffset = { x: 0, y: 0 };   // smoothed (lm[8] - lm[9]) for seamless hand fallback
-    this.hasOffset = false;
-    this.pinched = false;
+    this.pos = null;                 // smoothed absolute target (screen px)
+    this.cf = null;                  // float cursor position
+    this.cursor = null;              // last emitted (rounded) cursor
+    this.off = { x: 0, y: 0 };       // offset that keeps the cursor seamless across click freezes
+    this.pinched = false;            // mouse button is held down
+    this.dragging = false;
+    this.pressPos = null;
     this.pinchFrames = 0;
-    this.lastClickAt = -1e9;
+    this.openFrames = 0;
     this.freezeUntil = 0;
+    this.lastAnchor = null;
+    this.glitchFrames = 0;
   }
 
   _lostHand() {
     if (this.lost) return;
+    if (this.pinched) this.emit({ type: 'up' });   // never leave the button stuck down
     this._reset();
     this.lost = true;
   }
 
-  _moveTo(p) {
-    const x = clamp(p.x, 0, this.screen.w - 1);
-    const y = clamp(p.y, 0, this.screen.h - 1);
-    if (this.cursor && Math.abs(this.cursor.x - x) < 0.5 && Math.abs(this.cursor.y - y) < 0.5) return;
+  _emitCursor() {
+    const x = Math.round(clamp(this.cf.x, 0, this.screen.w - 1));
+    const y = Math.round(clamp(this.cf.y, 0, this.screen.h - 1));
+    if (this.cursor && this.cursor.x === x && this.cursor.y === y) return;
     this.cursor = { x, y };
     this.emit({ type: 'move', x, y });
+  }
+
+  // Move the cursor toward the target, but only once it leaves the dead zone.
+  // Inside the dead zone the cursor does not move at all (hand still => pointer still).
+  _follow(target) {
+    if (!this.cf) { this.cf = { x: target.x, y: target.y }; this._emitCursor(); return; }
+    const dx = target.x - this.cf.x, dy = target.y - this.cf.y;
+    const d = Math.hypot(dx, dy);
+    const dz = this.o.deadzonePx;
+    if (d <= dz) return;
+    const k = (d - dz) / d;          // stop at the edge of the dead zone: no jump, no lag spike
+    this.cf.x += dx * k;
+    this.cf.y += dy * k;
+    // while genuinely moving, slowly blend back to the true absolute mapping
+    this.off.x *= 1 - this.o.resync;
+    this.off.y *= 1 - this.o.resync;
+    this._emitCursor();
   }
 
   _info(mode, extra = {}) {
@@ -129,85 +160,78 @@ export class GestureEngine {
     const lm = hands[0];
     const d = (i, j) => dist(lm[i], lm[j], aspect);
     const hs = Math.max(d(0, 9), 1e-4);       // palm length (wrist to middle MCP)
-    const rI = d(0, 8) / Math.max(d(0, 5), 1e-4);
-    const indexVisible = rI > o.indexUp;
     const pinchD = d(4, 8) / hs;              // thumb tip <-> index tip normalized by palm length
 
-    // Anchor: index fingertip when visible; if not visible, seamlessly continue with palm (lm[9]) + saved offset
-    const palm = lm[9];
-    const tip = lm[8];
-    let anchor;
-    if (indexVisible && !this.pinched) {
-      const rawOx = tip.x - palm.x;
-      const rawOy = tip.y - palm.y;
-      if (!this.hasOffset) {
-        this.tipOffset = { x: rawOx, y: rawOy };
-        this.hasOffset = true;
-      } else {
-        // Blend offset smoothly so re-acquiring the index finger never snaps
-        this.tipOffset.x += (rawOx - this.tipOffset.x) * 0.35;
-        this.tipOffset.y += (rawOy - this.tipOffset.y) * 0.35;
-      }
-      anchor = { x: palm.x + this.tipOffset.x, y: palm.y + this.tipOffset.y };
-    } else {
-      // Index not visible (or currently pinching): continue tracking smoothly via palm + last offset
-      anchor = this.hasOffset
-        ? { x: palm.x + this.tipOffset.x, y: palm.y + this.tipOffset.y }
-        : palm;
+    // Index-finger anchor (always the same finger, no switching).
+    let ax = 0, ay = 0;
+    for (const [i, w] of ANCHOR_POINTS) { ax += lm[i].x * w; ay += lm[i].y * w; }
+    // Glitch guard: a partly covered finger can make the model teleport for a frame or two.
+    if (this.lastAnchor) {
+      const jump = Math.hypot((ax - this.lastAnchor.x) * aspect, ay - this.lastAnchor.y);
+      if (jump > o.glitchJump && this.glitchFrames < o.glitchMaxFrames) {
+        this.glitchFrames++;
+        ax = this.lastAnchor.x; ay = this.lastAnchor.y;
+      } else this.glitchFrames = 0;
     }
+    this.lastAnchor = { x: ax, y: ay };
+    const anchorPt = { x: ax, y: ay };
 
     const hw = o.zoneHalfW / o.sensitivity;
     const hh = o.zoneHalfH / o.sensitivity;
-    const nx = clamp(((1 - anchor.x) - 0.5) / (2 * hw) + 0.5, 0, 1);
-    const ny = clamp((anchor.y - 0.5) / (2 * hh) + 0.5, 0, 1);
+    const nx = clamp(((1 - ax) - 0.5) / (2 * hw) + 0.5, 0, 1);
+    const ny = clamp((ay - 0.5) / (2 * hh) + 0.5, 0, 1);
     const ts = t / 1000;
     this.pos = {
       x: this.fx.filter(nx * this.screen.w, ts),
       y: this.fy.filter(ny * this.screen.h, ts),
     };
-    this.hist.push({ t, x: this.pos.x, y: this.pos.y });
-    while (this.hist.length && t - this.hist[0].t > 500) this.hist.shift();
 
-    // --- Click: thumb + index must touch properly, then back out -> single left click ---
+    // --- Press / hold / release ---
     const closeThr = o.pinchClose;
     const openThr = Math.max(o.pinchOpen, closeThr * 1.6);
+    const freezeThr = Math.min(Math.max(o.pinchFreeze, closeThr * 1.3), openThr * 0.95);
 
     if (this.pinched) {
-      // Cursor stays frozen while pinched; fire click the moment fingers back out
-      if (pinchD > openThr) {
+      this.openFrames = pinchD > openThr ? this.openFrames + 1 : 0;
+      if (this.openFrames >= o.releaseConfirmFrames) {
         this.pinched = false;
+        this.dragging = false;
+        this.pressPos = null;
         this.pinchFrames = 0;
+        this.openFrames = 0;
         this.freezeUntil = t + o.freezeMs;
-        if (t - this.lastClickAt >= o.clickCooldownMs) {
-          if (!this.cursor) this._moveTo(this.pos);
-          this.emit({ type: 'click' });
-          this.lastClickAt = t;
-        }
+        this.emit({ type: 'up' });
       }
     } else {
-      const touching = pinchD < closeThr;
-      this.pinchFrames = touching ? this.pinchFrames + 1 : 0;
+      this.pinchFrames = pinchD < closeThr ? this.pinchFrames + 1 : 0;
       if (this.pinchFrames >= o.pinchConfirmFrames) {
         this.pinched = true;
-        // Rewind cursor slightly to where it was right before the pinch started
-        if (this.cursor && this.hist.length > 0) {
-          let back = this.hist[0];
-          for (let i = this.hist.length - 1; i >= 0; i--) {
-            if (this.hist[i].t <= t - o.rollbackMs) { back = this.hist[i]; break; }
-          }
-          this._moveTo(back);
-        } else if (!this.cursor) {
-          this._moveTo(this.pos);
-        }
+        this.dragging = false;
+        this.openFrames = 0;
+        this.pressPos = { x: this.pos.x, y: this.pos.y };
+        if (!this.cf) this._follow(this.pos);
+        this.emit({ type: 'down' });
       }
     }
 
-    // --- Move: follow index (or hand fallback) whenever not pinched ---
-    if (!this.pinched && t >= this.freezeUntil) {
-      this._moveTo(this.pos);
+    // Held long enough + moved far enough -> start dragging (cursor continues from where it is)
+    if (this.pinched && !this.dragging && this.pressPos &&
+      Math.hypot(this.pos.x - this.pressPos.x, this.pos.y - this.pressPos.y) > o.dragStartPx) {
+      this.dragging = true;
+      if (this.cf) { this.off.x = this.cf.x - this.pos.x; this.off.y = this.cf.y - this.pos.y; }
     }
 
-    const mode = this.pinched ? 'pinch' : indexVisible ? 'point' : 'hand';
-    return this._info(mode, { present: true, pinchD, anchor: indexVisible ? 'index' : 'hand' });
+    // --- Move ---
+    // Frozen while the fingers close / touch / just released (until a drag starts), so pressing
+    // can never nudge the pointer. Frozen frames keep re-basing the offset => no jump afterwards.
+    const frozen = !this.dragging && (this.pinched || pinchD < freezeThr || t < this.freezeUntil);
+    if (frozen) {
+      if (this.cf) { this.off.x = this.cf.x - this.pos.x; this.off.y = this.cf.y - this.pos.y; }
+    } else {
+      this._follow({ x: this.pos.x + this.off.x, y: this.pos.y + this.off.y });
+    }
+
+    const mode = this.dragging ? 'drag' : this.pinched ? 'hold' : frozen ? 'pinch' : 'point';
+    return this._info(mode, { present: true, pinchD, anchor: 'index', anchorPt });
   }
 }
