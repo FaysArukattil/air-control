@@ -1,0 +1,328 @@
+// 60Hz Real-Hand Image-Sequence Animation Compositor.
+// Loads lightweight cleaned JPEG frame sequences and runs a GPU WebGL2 dual-texture
+// sub-frame interpolator + chroma-luma matte shader at full 60Hz+ with minimal VRAM.
+
+export const GESTURES = [
+  {
+    id: 'move',
+    name: 'Move Cursor',
+    badge: 'Open Palm',
+    short: 'Glide your open palm to steer the pointer smoothly.',
+    detail: 'Hold your open palm naturally toward the camera. Tracking anchors to your palm center so finger movements never jitter the cursor.',
+    tip: 'Close into a fist anytime to pause the cursor and comfortably reposition your arm.',
+    clips: ['cursor'],
+  },
+  {
+    id: 'clutch',
+    name: 'Pause & Reposition',
+    badge: 'Closed Fist',
+    short: 'Make a fist to lift the mouse and rest your arm.',
+    detail: 'Curl all four fingers with your thumb tucked against your palm. The cursor stays locked while you move your hand back to center.',
+    tip: 'Works just like lifting a physical mouse off a desk.',
+    clips: ['paused'],
+  },
+  {
+    id: 'click',
+    name: 'Left Click & Drag',
+    badge: 'Thumb + Index',
+    short: 'Tap thumb and index to click; hold and move to drag.',
+    detail: 'Bring your thumb and index fingertips together cleanly. Release quickly for a left click, or keep pinched and move to drag.',
+    tip: 'The cursor locks automatically as your fingers approach so clicks never slip.',
+    clips: ['tap'],
+  },
+  {
+    id: 'rclick',
+    name: 'Right Click',
+    badge: 'Thumb + Pinky',
+    short: 'Tap thumb and pinky together for context menus.',
+    detail: 'Touch your thumb tip to your pinky tip and release quickly to open right-click options anywhere on screen.',
+    tip: 'Keep index, middle, and ring relaxed so the pinky pinch registers cleanly.',
+    clips: ['secondarytap'],
+  },
+  {
+    id: 'volume',
+    name: 'Volume',
+    badge: 'Fist + Thumb',
+    short: 'Fist with thumb out: tilt up or down to adjust volume.',
+    detail: 'Curl all four fingers and extend your thumb. Point your thumb up to raise volume, or down to lower it.',
+    tip: 'Hold the tilt continuously for smooth step-by-step adjustment.',
+    clips: ['volume'],
+  },
+  {
+    id: 'brightness',
+    name: 'Brightness',
+    badge: 'Shaka (Thumb + Pinky)',
+    short: 'Extend thumb and pinky: tilt up or down to adjust brightness.',
+    detail: 'Extend your thumb and pinky while curling the middle three fingers. Tilt your thumb up to brighten or down to dim.',
+    tip: 'Keep the middle three fingers curled so it stays distinct from open palm.',
+    clips: ['brightness'],
+  },
+  {
+    id: 'reels',
+    name: 'Reels & Scroll',
+    badge: 'V-Sign · Rock-Sign',
+    short: 'V-sign scrolls forward / next reel; Rock-sign scrolls back.',
+    detail: 'Hold a V-sign (index + middle) for next reel, or a Rock-sign (index + pinky) for previous. On normal web pages, keep holding to scroll continuously.',
+    tip: 'Briefly relax your fingers between steps when browsing Reels or Shorts.',
+    clips: ['reelforward', 'reelbackward'],
+  },
+];
+
+export const GESTURE_BY_ID = Object.fromEntries(GESTURES.map((g) => [g.id, g]));
+
+// ---------- Lightweight Frame Sequence Loader ----------
+let manifest = null;
+const sequences = new Map();
+
+async function ensureManifest() {
+  if (manifest) return manifest;
+  try {
+    const res = await fetch('/renderer/assets/frames/manifest.json');
+    manifest = await res.json();
+  } catch {
+    manifest = {};
+  }
+  return manifest;
+}
+
+function getSequence(clipId) {
+  if (sequences.has(clipId)) return sequences.get(clipId);
+  if (!manifest || !manifest[clipId]) return null;
+
+  const { count, dur } = manifest[clipId];
+  const frames = new Array(count).fill(null);
+  const seq = { id: clipId, count, dur, frames, loaded: 0, loading: false };
+  sequences.set(clipId, seq);
+
+  // Stagger image decoding cleanly (max 6 concurrent fetches) so UI stays 100% responsive
+  seq.loading = true;
+  let nextIdx = 0;
+  let active = 0;
+  const maxConc = 6;
+  const pump = () => {
+    while (active < maxConc && nextIdx < count) {
+      const idx = nextIdx++;
+      active++;
+      const img = new Image();
+      img.decoding = 'async';
+      const done = () => { active--; pump(); };
+      img.onload = () => {
+        frames[idx] = img;
+        seq.loaded++;
+        done();
+      };
+      img.onerror = done;
+      img.src = `/renderer/assets/frames/${clipId}/${String(idx).padStart(3, '0')}.jpg`;
+    }
+  };
+  pump();
+  return seq;
+}
+
+function sampleClipAt(gestureId, timeMs) {
+  const g = GESTURE_BY_ID[gestureId];
+  if (!g || !manifest) return null;
+
+  // Multi-clip gestures (like Reels: V-Sign -> Rock-Sign) play back-to-back seamlessly
+  if (g.clips.length === 1) {
+    const seq = getSequence(g.clips[0]);
+    if (!seq || !seq.count) return null;
+    const u = ((timeMs / 1000) % seq.dur) / seq.dur;
+    const f = u * seq.count;
+    const i0 = Math.floor(f) % seq.count;
+    const i1 = (i0 + 1) % seq.count;
+    const frac = f - Math.floor(f);
+    return { seq0: seq, i0, seq1: seq, i1, frac };
+  }
+
+  const seqA = getSequence(g.clips[0]);
+  const seqB = getSequence(g.clips[1]);
+  if (!seqA || !seqB) return null;
+  const totalDur = seqA.dur + seqB.dur;
+  const t = (timeMs / 1000) % totalDur;
+  const active = t < seqA.dur ? seqA : seqB;
+  const localT = t < seqA.dur ? t : t - seqA.dur;
+  const f = (localT / active.dur) * active.count;
+  const i0 = Math.min(active.count - 1, Math.floor(f));
+  const i1 = Math.min(active.count - 1, i0 + 1);
+  const frac = f - Math.floor(f);
+  return { seq0: active, i0, seq1: active, i1, frac };
+}
+
+function nearestLoaded(seq, idx) {
+  if (seq.frames[idx]) return { img: seq.frames[idx], key: `${seq.id}:${idx}` };
+  // Search outward briefly if still preloading first pass
+  for (let d = 1; d < seq.count; d++) {
+    const lo = (idx - d + seq.count) % seq.count;
+    if (seq.frames[lo]) return { img: seq.frames[lo], key: `${seq.id}:${lo}` };
+  }
+  return null;
+}
+
+// ---------- GPU Dual-Texture Interpolator & Matte Key Shader ----------
+const VS_SRC = `
+  attribute vec2 aPos;
+  varying vec2 vUv;
+  void main() {
+    vUv = vec2(aPos.x * 0.5 + 0.5, 0.5 - aPos.y * 0.5);
+    gl_Position = vec4(aPos, 0.0, 1.0);
+  }
+`;
+
+const FS_SRC = `
+  precision mediump float;
+  varying vec2 vUv;
+  uniform sampler2D uTex0;
+  uniform sampler2D uTex1;
+  uniform float uFrac;
+  uniform vec2 uScale;
+  void main() {
+    vec2 uv = (vUv - 0.5) * uScale + 0.5;
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+      gl_FragColor = vec4(0.0);
+      return;
+    }
+    vec4 c0 = texture2D(uTex0, uv);
+    vec4 c1 = texture2D(uTex1, uv);
+    vec4 c = mix(c0, c1, uFrac);
+
+    float maxC = max(c.r, max(c.g, c.b));
+    float minC = min(c.r, min(c.g, c.b));
+    float sat = maxC - minC;
+    float luma = dot(c.rgb, vec3(0.299, 0.587, 0.114));
+
+    float mask = smoothstep(0.165, 0.255, luma + sat * 1.75);
+    float edgeFade = smoothstep(0.0, 0.06, uv.x) * smoothstep(1.0, 0.94, uv.x)
+                   * smoothstep(0.0, 0.05, uv.y);
+    float alpha = clamp(mask * edgeFade, 0.0, 1.0);
+    vec3 rgb = mix(c.rgb * 0.85, c.rgb, alpha);
+    gl_FragColor = vec4(rgb * alpha, alpha);
+  }
+`;
+
+const glContexts = new WeakMap();
+
+function makeTexture(gl) {
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  return tex;
+}
+
+function initWebGL(canvas) {
+  const gl = canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: true })
+          || canvas.getContext('webgl', { alpha: true, premultipliedAlpha: true, antialias: true });
+  if (!gl) return null;
+
+  const compile = (type, src) => {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, src);
+    gl.compileShader(s);
+    return s;
+  };
+  const prog = gl.createProgram();
+  gl.attachShader(prog, compile(gl.VERTEX_SHADER, VS_SRC));
+  gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, FS_SRC));
+  gl.linkProgram(prog);
+  gl.useProgram(prog);
+
+  const buf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+  const loc = gl.getAttribLocation(prog, 'aPos');
+  gl.enableVertexAttribArray(loc);
+  gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+
+  const tex0 = makeTexture(gl);
+  const tex1 = makeTexture(gl);
+  gl.uniform1i(gl.getUniformLocation(prog, 'uTex0'), 0);
+  gl.uniform1i(gl.getUniformLocation(prog, 'uTex1'), 1);
+
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+
+  const ctxObj = {
+    gl, tex0, tex1,
+    uFrac: gl.getUniformLocation(prog, 'uFrac'),
+    uScale: gl.getUniformLocation(prog, 'uScale'),
+    key0: '', key1: '',
+  };
+  glContexts.set(canvas, ctxObj);
+  return ctxObj;
+}
+
+function drawSequenceToCanvas(canvas, sample) {
+  if (!sample) return;
+  const f0 = nearestLoaded(sample.seq0, sample.i0);
+  const f1 = nearestLoaded(sample.seq1, sample.i1) || f0;
+  if (!f0) return;
+
+  const dpr = window.devicePixelRatio || 1;
+  const cssW = canvas.clientWidth || 180;
+  const cssH = canvas.clientHeight || 110;
+  const targetW = Math.round(cssW * dpr);
+  const targetH = Math.round(cssH * dpr);
+  if (canvas.width !== targetW || canvas.height !== targetH) {
+    canvas.width = targetW;
+    canvas.height = targetH;
+  }
+
+  let glCtx = glContexts.get(canvas);
+  if (glCtx === undefined) glCtx = initWebGL(canvas);
+
+  if (glCtx) {
+    const { gl, tex0, tex1, uFrac, uScale } = glCtx;
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+
+    if (glCtx.key0 !== f0.key) {
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, tex0);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, f0.img);
+      glCtx.key0 = f0.key;
+    }
+    if (glCtx.key1 !== f1.key) {
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, tex1);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, f1.img);
+      glCtx.key1 = f1.key;
+    }
+
+    const cAsp = canvas.width / canvas.height;
+    const iAsp = f0.img.naturalWidth / f0.img.naturalHeight;
+    const sx = cAsp > iAsp ? cAsp / iAsp : 1.0;
+    const sy = cAsp < iAsp ? iAsp / cAsp : 1.0;
+    gl.uniform2f(uScale, sx, sy);
+    gl.uniform1f(uFrac, sample.frac);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  } else {
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    const scale = Math.min(canvas.width / f0.img.naturalWidth, canvas.height / f0.img.naturalHeight);
+    const dw = f0.img.naturalWidth * scale, dh = f0.img.naturalHeight * scale;
+    ctx.drawImage(f0.img, (canvas.width - dw) / 2, (canvas.height - dh) / 2, dw, dh);
+  }
+}
+
+let animStarted = false;
+export async function startHandAnimationLoop() {
+  if (animStarted) return;
+  animStarted = true;
+  await ensureManifest();
+
+  const tick = (now) => {
+    const canvases = document.querySelectorAll('canvas[data-hand-gesture]');
+    for (const c of canvases) {
+      const gid = c.dataset.handGesture;
+      if (!gid || c.offsetParent === null) continue;
+      const sample = sampleClipAt(gid, now);
+      drawSequenceToCanvas(c, sample);
+    }
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+}

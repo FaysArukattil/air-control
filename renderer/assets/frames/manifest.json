@@ -1,0 +1,34 @@
+{
+  "brightness" : {
+    "count" : 64,
+    "dur" : 4.2000000000000002
+  },
+  "cursor" : {
+    "count" : 119,
+    "dur" : 6.5999999999999996
+  },
+  "paused" : {
+    "count" : 121,
+    "dur" : 3.7999999999999998
+  },
+  "reelbackward" : {
+    "count" : 21,
+    "dur" : 2.7999999999999998
+  },
+  "reelforward" : {
+    "count" : 89,
+    "dur" : 2.7999999999999998
+  },
+  "secondarytap" : {
+    "count" : 150,
+    "dur" : 7.5
+  },
+  "tap" : {
+    "count" : 40,
+    "dur" : 4.2000000000000002
+  },
+  "volume" : {
+    "count" : 50,
+    "dur" : 5.2000000000000002
+  }
+}

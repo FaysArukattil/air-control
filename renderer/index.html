@@ -5,230 +5,203 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Air Control</title>
-  <style>
-    :root {
-      --bg: #0e1116;
-      --panel: #171c24;
-      --line: #262d38;
-      --text: #e7ebf0;
-      --dim: #8a95a5;
-      --accent: #4ade80;
-      --warn: #fbbf24;
-      --bad: #f87171;
-    }
-
-    * {
-      box-sizing: border-box;
-    }
-
-    body {
-      margin: 0;
-      background: var(--bg);
-      color: var(--text);
-      font: 14px/1.45 system-ui, -apple-system, Segoe UI, sans-serif;
-      padding: 14px;
-    }
-
-    h1 {
-      font-size: 15px;
-      margin: 0 0 10px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-    }
-
-    .badge {
-      font-size: 12px;
-      padding: 3px 10px;
-      border-radius: 99px;
-      background: var(--panel);
-      border: 1px solid var(--line);
-      color: var(--dim);
-    }
-
-    .badge.on {
-      color: var(--accent);
-      border-color: #1f5a38;
-    }
-
-    .badge.off {
-      color: var(--warn);
-      border-color: #6b5316;
-    }
-
-    .stage {
-      position: relative;
-      border-radius: 12px;
-      overflow: hidden;
-      background: #000;
-      aspect-ratio: 4/3;
-      border: 1px solid var(--line);
-    }
-
-    video,
-    canvas {
-      position: absolute;
-      inset: 0;
-      width: 100%;
-      height: 100%;
-      transform: scaleX(-1);
-      object-fit: cover;
-    }
-
-    #hud {
-      position: absolute;
-      left: 10px;
-      bottom: 10px;
-      right: 10px;
-      display: flex;
-      justify-content: space-between;
-      align-items: end;
-      pointer-events: none;
-    }
-
-    #mode {
-      font-weight: 600;
-      font-size: 18px;
-      text-shadow: 0 1px 4px #000;
-    }
-
-    #msg {
-      margin: 10px 0;
-      padding: 9px 12px;
-      border-radius: 8px;
-      background: var(--panel);
-      border: 1px solid var(--line);
-      color: var(--dim);
-      min-height: 38px;
-    }
-
-    #msg.err {
-      color: var(--bad);
-      border-color: #6b2a2a;
-    }
-
-    .guide {
-      display: grid;
-      grid-template-columns: 1fr;
-      gap: 6px;
-      margin: 10px 0;
-    }
-
-    .guide div {
-      display: flex;
-      gap: 10px;
-      background: var(--panel);
-      border: 1px solid var(--line);
-      border-radius: 8px;
-      padding: 7px 10px;
-    }
-
-    .guide b {
-      min-width: 34px;
-      font-size: 18px;
-      text-align: center;
-    }
-
-    .guide span {
-      color: var(--dim);
-    }
-
-    .guide em {
-      color: var(--text);
-      font-style: normal;
-    }
-
-    details {
-      background: var(--panel);
-      border: 1px solid var(--line);
-      border-radius: 8px;
-      padding: 8px 12px;
-    }
-
-    summary {
-      cursor: pointer;
-      color: var(--dim);
-    }
-
-    label {
-      display: grid;
-      grid-template-columns: 110px 1fr 40px;
-      align-items: center;
-      gap: 8px;
-      margin-top: 8px;
-      color: var(--dim);
-    }
-
-    label output {
-      text-align: right;
-      color: var(--text);
-    }
-
-    input[type=range] {
-      width: 100%;
-      accent-color: var(--accent);
-    }
-
-    button {
-      background: var(--panel);
-      color: var(--text);
-      border: 1px solid var(--line);
-      border-radius: 8px;
-      padding: 7px 12px;
-      cursor: pointer;
-      margin-top: 8px;
-    }
-  </style>
+  <link rel="stylesheet" href="styles.css">
 </head>
 
 <body>
-  <h1>Air Control <span id="state" class="badge">starting…</span></h1>
+  <div class="app-shell">
+    <!-- Top Header (hidden on Onboarding screen) -->
+    <header class="topbar" id="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="24" height="24" viewBox="0 0 1024 1024" style="border-radius:6px;display:block;">
+            <defs>
+              <linearGradient id="smBg" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#1e2433"/><stop offset="100%" stop-color="#080a0f"/></linearGradient>
+            </defs>
+            <rect width="1024" height="1024" rx="220" fill="url(#smBg)"/>
+            <circle cx="468" cy="316" r="144" fill="none" stroke="#0a84ff" stroke-opacity="0.6" stroke-width="26"/>
+            <path fill="#f1f5f9" d="M512 768C436 768,396 716,384 648L330 554C312 522,326 484,360 474C386 466,412 480,428 506L438 524V324C438 292,464 268,494 268C524 268,548 292,548 324V448C560 442,586 442,600 456C614 446,642 448,656 464C672 456,702 464,704 494L706 604C706 704,636 768,512 768Z"/>
+            <circle cx="493" cy="322" r="32" fill="#0a84ff"/>
+          </svg>
+        </div>
+        <h1>Air Control</h1>
+      </div>
 
-  <div class="stage">
-    <video id="video" playsinline muted></video>
-    <canvas id="overlay"></canvas>
-    <div id="hud">
-      <div id="mode">–</div>
-      <div style="display:none;width:90px;height:8px;border-radius:4px;background:#ffffff33;overflow:hidden"><i
-          id="prog-bar" style="display:block;height:100%;width:0;background:#f472b6"></i></div>
+      <nav class="nav-pills" aria-label="Views">
+        <button class="nav-btn active" data-view="live">Live</button>
+        <button class="nav-btn" data-view="practice">Practice</button>
+        <button class="nav-btn" data-view="gestures">Gestures</button>
+      </nav>
+
+      <div class="top-actions">
+        <button id="open-welcome" class="icon-btn" title="About Air Control">?</button>
+        <span id="state" class="badge">Starting</span>
+      </div>
+    </header>
+
+    <!-- VIEW 0: ONBOARDING SCREEN -->
+    <section id="view-onboarding" class="view onboarding-view">
+      <div class="onboard-card">
+        <div class="onboard-logo" aria-hidden="true">
+          <svg width="68" height="68" viewBox="0 0 1024 1024" style="display:block;border-radius:16px;">
+            <defs>
+              <linearGradient id="obBg" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#1e2433"/><stop offset="55%" stop-color="#11151f"/><stop offset="100%" stop-color="#080a0f"/></linearGradient>
+              <radialGradient id="obGlow" cx="50%" cy="22%" r="60%"><stop offset="0%" stop-color="#0a84ff" stop-opacity="0.34"/><stop offset="100%" stop-color="#0a84ff" stop-opacity="0"/></radialGradient>
+              <linearGradient id="obHand" x1="0.2" y1="0" x2="0.8" y2="1"><stop offset="0%" stop-color="#ffffff"/><stop offset="100%" stop-color="#cbd5e1"/></linearGradient>
+            </defs>
+            <rect width="1024" height="1024" rx="224" fill="url(#obBg)"/>
+            <rect width="1024" height="1024" rx="224" fill="url(#obGlow)"/>
+            <rect x="6" y="6" width="1012" height="1012" rx="218" fill="none" stroke="rgba(255,255,255,0.16)" stroke-width="12"/>
+            <circle cx="468" cy="316" r="196" fill="none" stroke="#0a84ff" stroke-opacity="0.22" stroke-width="12" stroke-dasharray="20 24"/>
+            <circle cx="468" cy="316" r="126" fill="none" stroke="#0a84ff" stroke-opacity="0.52" stroke-width="14"/>
+            <path fill="url(#obHand)" d="M512 768C436 768,396 716,384 648L330 554C312 522,326 484,360 474C386 466,412 480,428 506L438 524V324C438 292,464 268,494 268C524 268,548 292,548 324V448C560 442,586 442,600 456C614 446,642 448,656 464C672 456,702 464,704 494L706 604C706 704,636 768,512 768Z"/>
+            <g stroke="#11151f" stroke-opacity="0.35" stroke-width="10" stroke-linecap="round">
+              <line x1="548" y1="444" x2="548" y2="516"/><line x1="600" y1="454" x2="600" y2="518"/><line x1="654" y1="464" x2="654" y2="524"/>
+            </g>
+            <circle cx="493" cy="322" r="28" fill="#0a84ff"/><circle cx="493" cy="322" r="12" fill="#ffffff"/>
+          </svg>
+        </div>
+
+        <div>
+          <h2 class="onboard-title">Air Control</h2>
+          <p class="onboard-desc">Touchless spatial control for your computer, powered completely on-device by your webcam.</p>
+        </div>
+
+        <button id="onboard-start" class="cta-primary">Get Started</button>
+
+        <div class="onboard-meta">
+          <div class="author-line">Developed by <strong>FaysArukattil</strong></div>
+          <button id="github-star" class="github-pill" type="button">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/>
+            </svg>
+            Star on GitHub
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- VIEW 1: LIVE CONTROL -->
+    <main id="view-live" class="view">
+      <div class="stage-card" id="stage-card">
+        <video id="video" playsinline muted></video>
+        <canvas id="overlay"></canvas>
+        <div id="hud">
+          <div class="mode-pill">
+            <span class="mode-dot" id="mode-dot"></span>
+            <span id="mode">Ready</span>
+          </div>
+          <div class="prog-wrap">
+            <i id="prog-bar"></i>
+          </div>
+        </div>
+      </div>
+
+      <div class="status-row">
+        <div id="msg">Loading hand model…</div>
+        <div id="last" class="last-chip"></div>
+      </div>
+
+      <div class="live-strip">
+        <span>Need a refresher on hand poses?</span>
+        <div style="display:flex;gap:12px;">
+          <button class="link-btn" id="goto-gestures">View Animations</button>
+          <button class="link-btn" id="goto-practice">Interactive Practice</button>
+        </div>
+      </div>
+
+      <details class="glass-details">
+        <summary>Preferences &amp; Diagnostics</summary>
+        <div class="settings-grid">
+          <label>Reach <input id="sensitivity" type="range" min="0.6" max="2" step="0.05" value="1"><output></output></label>
+          <label>Smoothing <input id="smooth" type="range" min="0.3" max="3" step="0.1" value="1.2"><output></output></label>
+          <label>Click tightness <input id="pinch" type="range" min="0.10" max="0.32" step="0.01" value="0.22"><output></output></label>
+          <label>Reel hold (ms) <input id="dist" type="range" min="120" max="600" step="20" value="220"><output></output></label>
+          <label>Reel method
+            <select id="reelMode">
+              <option value="keys">Auto · Arrow keys in reels</option>
+              <option value="wheel">Auto · Wheel in reels</option>
+              <option value="reels">Always one step (reels)</option>
+              <option value="page">Always continuous (pages)</option>
+            </select>
+          </label>
+          <label>Always on top <input id="pin" type="checkbox" checked></label>
+        </div>
+        <div class="settings-actions">
+          <button id="reset" class="btn">Reset Defaults</button>
+          <button id="rec" class="btn">Record</button>
+          <button id="savelog" class="btn">Save Last 2 Min</button>
+        </div>
+      </details>
+    </main>
+
+    <!-- VIEW 2: INTERACTIVE SIMULATION -->
+    <section id="view-practice" class="view">
+      <div class="practice-header">
+        <div>
+          <div class="practice-step-label" id="practice-step-label">Simulation 1 of 6</div>
+          <div class="practice-sub">OS input paused — test cursor works on all buttons here</div>
+        </div>
+        <div id="step-dots" class="step-dots"></div>
+      </div>
+
+      <div class="coach-card">
+        <div class="coach-anim"><canvas id="coach-canvas" data-hand-gesture="move"></canvas></div>
+        <div class="coach-meta">
+          <span class="coach-badge" id="coach-badge">Open Palm</span>
+          <h2 id="coach-title">Move Cursor</h2>
+          <p id="coach-desc">Move your open palm to steer the pointer into each target.</p>
+        </div>
+      </div>
+
+      <div class="arena" id="arena">
+        <div class="arena-stage" id="arena-stage"></div>
+        <div class="arena-pip">
+          <canvas id="pip-canvas"></canvas>
+          <span class="arena-pip-mode" id="pip-mode">No hand</span>
+        </div>
+      </div>
+
+      <div class="practice-footer">
+        <div class="practice-feedback" id="practice-feedback">Show your hand to the camera to begin…</div>
+        <div style="display:flex;gap:8px;flex-shrink:0;">
+          <button id="prac-prev" class="btn ghost">Back</button>
+          <button id="prac-next" class="btn primary">Next</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- VIEW 3: GESTURES GALLERY -->
+    <section id="view-gestures" class="view">
+      <div class="section-head">
+        <span class="section-title">All Gestures</span>
+        <button class="link-btn" id="gallery-practice">Open Simulator</button>
+      </div>
+      <div id="gallery-grid" class="gallery-grid"></div>
+    </section>
+  </div>
+
+  <!-- Full-viewport Virtual Spatial Cursor (Practice Simulation) -->
+  <div class="v-cursor" id="v-cursor"></div>
+
+  <!-- ANIMATION SPOTLIGHT MODAL -->
+  <div id="spotlight-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="spot-title">
+    <div class="modal-card">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;">
+        <div>
+          <span class="coach-badge" id="spot-badge">Gesture</span>
+          <h2 id="spot-title">Gesture Name</h2>
+        </div>
+        <button id="spot-close" class="icon-btn" aria-label="Close">✕</button>
+      </div>
+      <div class="spotlight-stage"><canvas id="spot-canvas" data-hand-gesture="move"></canvas></div>
+      <p id="spot-detail" style="margin:0;font-size:13px;color:var(--text);line-height:1.45;"></p>
+      <p id="spot-tip" style="margin:0;font-size:12px;color:var(--text-sec);background:var(--bg);padding:9px 11px;border-radius:10px;border:1px solid var(--line);"></p>
+      <div style="display:flex;justify-content:flex-end;gap:8px;">
+        <button id="spot-practice" class="btn primary">Practice This Gesture</button>
+      </div>
     </div>
   </div>
-  <div id="msg">Loading hand model…</div>
-  <div id="last" style="color:#f472b6;margin:-4px 0 8px;font-size:13px"></div>
-
-  <div class="guide">
-    <div><b>☝️</b><span><em>Move</em> — point with your index finger (seamlessly falls back to hand if index isn't
-        visible)</span></div>
-    <div><b>🤏</b><span><em>Click</em> — touch thumb + index properly and release for a left click</span></div>
-    <div><b>👍</b><span><em>Volume</em> — make a <em>fist with your thumb out</em>: thumb up = louder, thumb down =
-        quieter. Keep holding to keep changing.</span></div>
-    <div><b>🤙</b><span><em>Brightness</em> — <em>shaka</em> (thumb + pinky out): thumb tilted up = brighter, down =
-        dimmer.</span></div>
-    <div><b>✌️</b><span><em>Reels</em> — hold a <em>V sign</em> (index + middle up) = next reel; hold a <em>rock
-          sign</em> 🤘 (index + pinky up) = previous. In reels it moves one reel per gesture; in normal pages keep
-        holding to keep scrolling.</span>
-    </div>
-  </div>
-
-  <details>
-    <summary>Settings</summary>
-    <label>Reach <input id="sensitivity" type="range" min="0.6" max="2" step="0.05" value="1"><output></output></label>
-    <label>Smoothing <input id="smooth" type="range" min="0.3" max="3" step="0.1" value="1.2"><output></output></label>
-    <label>Click tightness <input id="pinch" type="range" min="0.10" max="0.32" step="0.01"
-        value="0.22"><output></output></label>
-    <label>Reel hold (ms) <input id="dist" type="range" min="120" max="600" step="20"
-        value="220"><output></output></label>
-    <label>Reel method <select id="reelMode">
-        <option value="keys">Auto · arrow keys in reels</option>
-        <option value="wheel">Auto · wheel in reels</option>
-        <option value="reels">Always one step (reels)</option>
-        <option value="page">Always continuous (pages)</option>
-      </select></label>
-    <label>Always on top <input id="pin" type="checkbox" checked></label>
-    <button id="reset">Reset to defaults</button>
-    <button id="rec">● Record</button>
-    <button id="savelog">Save last 2 min…</button>
-  </details>
 
   <script type="module" src="app.js"></script>
 </body>

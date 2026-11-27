@@ -25,11 +25,13 @@
     "files": [
       "main.js",
       "preload.js",
+      "build/icon.png",
       "renderer/**",
       "models/**",
       "node_modules/@mediapipe/tasks-vision/**"
     ],
     "mac": {
+      "icon": "build/icon.png",
       "target": "dmg",
       "extendInfo": {
         "NSCameraUsageDescription": "Air Control uses the camera to track your hand.",
@@ -37,6 +39,7 @@
       }
     },
     "win": {
+      "icon": "build/icon.png",
       "target": "nsis"
     },
     "asarUnpack": [

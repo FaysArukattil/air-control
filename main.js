@@ -1,5 +1,5 @@
 // Electron main process: window, local static server, and the OS input bridge (nut.js).
-const { app, BrowserWindow, ipcMain, session, systemPreferences, dialog, screen: eScreen } = require('electron');
+const { app, BrowserWindow, ipcMain, session, systemPreferences, dialog, screen: eScreen, shell } = require('electron');
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -21,6 +21,7 @@ let screenSize = { w: 1920, h: 1080 };
 const MIME = {
   '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css',
   '.wasm': 'application/wasm', '.task': 'application/octet-stream', '.json': 'application/json',
+  '.mp4': 'video/mp4', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.svg': 'image/svg+xml',
 };
 const ALLOWED = ['renderer', 'models', path.join('node_modules', '@mediapipe', 'tasks-vision')];
 
@@ -31,10 +32,28 @@ function startServer() {
       const file = path.normalize(path.join(__dirname, rel));
       const okRoot = ALLOWED.some((d) => file.startsWith(path.join(__dirname, d) + path.sep));
       if (!okRoot) { res.writeHead(403); return res.end(); }
-      fs.readFile(file, (err, data) => {
-        if (err) { res.writeHead(404); return res.end('not found'); }
-        res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream' });
-        res.end(data);
+      fs.stat(file, (err, st) => {
+        if (err || !st.isFile()) { res.writeHead(404); return res.end('not found'); }
+        const type = MIME[path.extname(file)] || 'application/octet-stream';
+        const range = req.headers.range;
+        if (range) {
+          const m = /bytes=(\d+)-(\d*)/.exec(range);
+          const start = m ? parseInt(m[1], 10) : 0;
+          const end = m && m[2] ? Math.min(parseInt(m[2], 10), st.size - 1) : st.size - 1;
+          res.writeHead(206, {
+            'Content-Range': `bytes ${start}-${end}/${st.size}`,
+            'Accept-Ranges': 'bytes',
+            'Content-Length': end - start + 1,
+            'Content-Type': type,
+          });
+          return fs.createReadStream(file, { start, end }).pipe(res);
+        }
+        res.writeHead(200, {
+          'Content-Type': type,
+          'Content-Length': st.size,
+          'Accept-Ranges': 'bytes',
+        });
+        fs.createReadStream(file).pipe(res);
       });
     });
     server.listen(0, '127.0.0.1', () => resolve(server.address().port));   // loopback only
@@ -246,9 +265,15 @@ async function createWindow() {
 
   session.defaultSession.setPermissionRequestHandler((_wc, perm, cb) => cb(perm === 'media'));
 
+  const iconPath = path.join(__dirname, 'build', 'icon.png');
+  if (process.platform === 'darwin' && app.dock && fs.existsSync(iconPath)) {
+    app.dock.setIcon(iconPath);
+  }
+
   win = new BrowserWindow({
-    width: 460, height: 600, minWidth: 380, minHeight: 480,
+    width: 520, height: 740, minWidth: 440, minHeight: 620,
     title: 'Air Control',
+    icon: iconPath,
     alwaysOnTop: true,
     backgroundColor: '#0e1116',
     webPreferences: {
@@ -272,6 +297,7 @@ ipcMain.handle('save-log', async (_e, name, text) => {
   return r.filePath;
 });
 ipcMain.on('pin', (_e, v) => win && win.setAlwaysOnTop(!!v, 'floating'));
+ipcMain.on('open-external', (_e, url) => { if (typeof url === 'string' && /^https:\/\//.test(url)) shell.openExternal(url); });
 
 app.whenReady().then(createWindow);
 app.on('before-quit', () => { releaseIfDown(); });
