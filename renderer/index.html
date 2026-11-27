@@ -142,52 +142,38 @@
       </details>
     </main>
 
-    <!-- VIEW 2: INTERACTIVE SIMULATION -->
-    <section id="view-practice" class="view practice-view phase-demo">
+    <!-- VIEW 2: UNIFIED INTERACTIVE PRACTICE -->
+    <section id="view-practice" class="view practice-view">
       <div class="prac-bar">
         <span class="prac-step-pill" id="practice-step-label">1 of 6</span>
         <div id="step-dots" class="step-dots"></div>
-        <div class="prac-bar-right">
-          <button id="prac-watch-btn" class="prac-mini-btn" type="button">Watch Demo</button>
-          <button id="prac-skip-btn" class="prac-mini-btn prac-skip-btn" type="button">Skip</button>
-        </div>
+        <button id="prac-skip-btn" class="prac-mini-btn" type="button">Skip</button>
       </div>
 
-      <!-- PHASE 1: FRONT & CENTER HAND ANIMATION SHOWCASE -->
-      <div class="demo-stage" id="demo-stage">
-        <div class="demo-canvas-wrap">
-          <canvas id="coach-canvas" data-hand-gesture="move"></canvas>
-        </div>
+      <div class="arena" id="arena">
+        <div class="arena-spotlight" id="arena-spotlight" aria-hidden="true"></div>
 
-        <div class="demo-copy">
-          <span class="coach-badge" id="coach-badge">Open Palm</span>
+        <div class="prac-coach">
+          <div class="demo-canvas-wrap">
+            <canvas id="coach-canvas" data-hand-gesture="move"></canvas>
+          </div>
           <h2 class="demo-title" id="coach-title">Move the Cursor</h2>
-          <p class="demo-desc" id="coach-desc">Move your open palm to steer the pointer.</p>
+          <p class="demo-desc" id="coach-desc">Steer onto each button to pop it — no tapping needed.</p>
         </div>
 
-        <div class="demo-ask" id="demo-ask">
-          <span class="demo-ask-label">Ready to try it?</span>
-          <button id="prac-try-btn" class="cta-primary demo-try-btn" type="button">Try It</button>
+        <div class="arena-stage" id="arena-stage"></div>
+
+        <div class="arena-pip">
+          <canvas id="pip-canvas"></canvas>
+          <span class="arena-pip-mode" id="pip-mode">Starting…</span>
         </div>
       </div>
 
-      <!-- PHASE 2: FULL-SCREEN INTERACTIVE TARGET ARENA -->
-      <div class="try-stage" id="try-stage">
-        <div class="arena" id="arena">
-          <div class="arena-spotlight" id="arena-spotlight" aria-hidden="true"></div>
-          <div class="arena-stage" id="arena-stage"></div>
-          <div class="arena-pip">
-            <canvas id="pip-canvas"></canvas>
-            <span class="arena-pip-mode" id="pip-mode">Starting camera…</span>
-          </div>
-        </div>
-
-        <div class="practice-footer">
-          <div class="practice-feedback" id="practice-feedback">Move your hand to begin…</div>
-          <div class="prac-nav-btns">
-            <button id="prac-prev" class="btn ghost">Back</button>
-            <button id="prac-next" class="btn primary">Next</button>
-          </div>
+      <div class="practice-footer">
+        <div class="practice-feedback" id="practice-feedback">Move your hand to begin…</div>
+        <div class="prac-nav-btns">
+          <button id="prac-prev" class="btn ghost">Back</button>
+          <button id="prac-next" class="btn primary">Next</button>
         </div>
       </div>
     </section>

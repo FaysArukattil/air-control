@@ -725,14 +725,8 @@ body {
   background: var(--blue);
 }
 
-.prac-bar-right {
-  justify-self: end;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
 .prac-mini-btn {
+  justify-self: end;
   appearance: none;
   border: 1px solid var(--line);
   background: rgba(255, 255, 255, 0.04);
@@ -740,7 +734,7 @@ body {
   font: inherit;
   font-size: 11.5px;
   font-weight: 500;
-  padding: 4px 10px;
+  padding: 4px 11px;
   border-radius: 999px;
   cursor: pointer;
   transition: all 0.16s ease;
@@ -753,27 +747,39 @@ body {
   background: rgba(255, 255, 255, 0.09);
 }
 
-.practice-view.phase-demo #prac-watch-btn {
-  display: none;
-}
-
-.practice-view.phase-demo .try-stage {
-  display: none;
-}
-
-.practice-view.phase-try .demo-stage {
-  display: none;
-}
-
-/* Phase 1: Front & Center Hand Animation Showcase */
-.demo-stage {
+/* Unified Single-Screen Full-Size Canvas */
+.arena {
+  --mx: 50%;
+  --my: 50%;
+  position: relative;
   flex: 1;
+  min-height: 460px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  gap: 14px;
-  padding: 24px 0 12px;
+  border-radius: 20px;
+  overflow: hidden;
+  background: transparent;
+  border: 0;
+  user-select: none;
+}
+
+.arena-spotlight {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(240px 240px at var(--mx) var(--my), rgba(10, 132, 255, 0.12), rgba(56, 189, 248, 0.02) 45%, transparent 72%);
+}
+
+.prac-coach {
+  position: relative;
+  z-index: 2;
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 6px 0 4px;
 }
 
 .demo-canvas-wrap {
@@ -803,22 +809,8 @@ body {
   will-change: left, top;
 }
 
-.demo-copy {
-  text-align: center;
-  max-width: 380px;
-}
-
-.coach-badge {
-  display: inline-block;
-  font-size: 11px;
-  font-weight: 600;
-  color: #2997ff;
-  letter-spacing: 0.02em;
-  margin-bottom: 4px;
-}
-
 .demo-title {
-  margin: 0;
+  margin: 6px 0 0;
   font-size: 22px;
   font-weight: 700;
   letter-spacing: -0.028em;
@@ -826,103 +818,38 @@ body {
 }
 
 .demo-desc {
-  margin: 6px 0 0;
+  margin: 5px 0 0;
   font-size: 13.5px;
-  line-height: 1.45;
+  line-height: 1.4;
   color: rgba(235, 235, 245, 0.62);
-}
-
-.demo-ask {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 10px;
-  opacity: 0;
-  transform: translate3d(0, 12px, 0);
-  pointer-events: none;
-  transition: opacity 0.45s cubic-bezier(0.22, 1, 0.36, 1), transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.demo-ask.prompt-ready {
-  opacity: 1;
-  transform: translate3d(0, 0, 0);
-  pointer-events: auto;
-}
-
-.demo-ask-label {
-  font-size: 12.5px;
-  font-weight: 500;
-  color: rgba(235, 235, 245, 0.56);
-}
-
-.demo-try-btn {
-  max-width: 196px;
-  padding: 11px 28px;
-}
-
-.demo-try-btn.sim-hover {
-  background: #2390ff;
-  transform: translateY(-1px);
-  box-shadow: 0 12px 28px rgba(10, 132, 255, 0.38);
-}
-
-/* Phase 2: Full-Screen Interactive Target Arena */
-.try-stage {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  min-height: 0;
-}
-
-.arena {
-  --mx: 50%;
-  --my: 50%;
-  --arena-glow: 1;
-  position: relative;
-  flex: 1;
-  min-height: 380px;
-  border-radius: 22px;
-  overflow: hidden;
-  background:
-    radial-gradient(circle at 50% 50%, rgba(255, 255, 255, 0.025) 1px, transparent 1px),
-    linear-gradient(180deg, #11141c 0%, #0b0d12 100%);
-  background-size: 28px 28px, 100% 100%;
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 22px 48px rgba(0, 0, 0, 0.45);
-  user-select: none;
-  transition: filter 0.16s ease;
-}
-
-.arena-spotlight {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background: radial-gradient(240px 240px at var(--mx) var(--my), rgba(10, 132, 255, 0.17), rgba(56, 189, 248, 0.04) 45%, transparent 72%);
+  max-width: 380px;
 }
 
 .arena-stage {
-  position: absolute;
-  inset: 0;
+  position: relative;
+  z-index: 2;
+  flex: 1;
+  width: 100%;
+  min-height: 200px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 20px;
-  gap: 16px;
+  padding: 12px 16px 16px;
+  gap: 14px;
 }
 
 .arena-pip {
   position: absolute;
-  right: 12px;
-  bottom: 12px;
-  width: 106px;
+  right: 10px;
+  bottom: 10px;
+  width: 96px;
   aspect-ratio: 4 / 3;
-  border-radius: 12px;
+  border-radius: 10px;
   overflow: hidden;
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  border: 1px solid rgba(255, 255, 255, 0.15);
   background: #000;
-  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
   z-index: 4;
 }
 
@@ -935,9 +862,9 @@ body {
 
 .arena-pip-mode {
   position: absolute;
-  left: 6px;
-  bottom: 5px;
-  font-size: 9.5px;
+  left: 5px;
+  bottom: 4px;
+  font-size: 9px;
   font-weight: 600;
   padding: 2px 6px;
   border-radius: 6px;
@@ -945,7 +872,7 @@ body {
   color: var(--text);
 }
 
-/* Premium macOS Pointer Cursor */
+/* Premium Single Pointer Cursor (active only when hand drives cursor) */
 .v-cursor {
   position: fixed;
   width: 24px;
@@ -984,76 +911,74 @@ body {
   filter: drop-shadow(0 0 14px rgba(56, 189, 248, 0.85));
 }
 
-.practice-view.phase-try.hand-active,
-.practice-view.phase-try.hand-active * {
+.practice-view.hand-active,
+.practice-view.hand-active * {
   cursor: none !important;
 }
 
-/* Interactive Targets */
-.target-orb {
-  --prox: 0;
+/* Touch-to-Pop Floating Button Targets (no tapping needed) */
+.sim-touch-btn {
   position: absolute;
-  width: 74px;
-  height: 74px;
-  border-radius: 50%;
-  transform: translate(-50%, -50%) scale(calc(1 + var(--prox) * 0.14));
-  display: grid;
-  place-items: center;
-  transition: transform 0.12s ease-out;
-}
-
-.target-orb-halo {
-  position: absolute;
-  inset: -12px;
-  border-radius: 50%;
-  border: 1.5px dashed rgba(56, 189, 248, calc(0.28 + var(--prox) * 0.55));
-  animation: orbSpin 9s linear infinite;
-}
-
-.target-orb-core {
-  width: 58px;
-  height: 58px;
-  border-radius: 50%;
-  border: 2px solid rgba(56, 189, 248, calc(0.55 + var(--prox) * 0.45));
-  background: radial-gradient(circle at 35% 35%, rgba(56, 189, 248, calc(0.26 + var(--prox) * 0.35)), rgba(10, 132, 255, 0.12));
-  box-shadow: 0 0 calc(20px + var(--prox) * 28px) rgba(10, 132, 255, calc(0.25 + var(--prox) * 0.45));
-  display: grid;
-  place-items: center;
-  font-size: 13px;
-  font-weight: 700;
+  transform: translate(-50%, -50%) scale(1);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 18px;
+  border-radius: 980px;
+  border: 1.5px solid rgba(56, 189, 248, 0.52);
+  background: rgba(10, 132, 255, 0.14);
   color: #f5f5f7;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  box-shadow: 0 0 22px rgba(10, 132, 255, 0.24);
+  cursor: pointer;
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease, background 0.16s, border-color 0.16s;
 }
 
-@keyframes orbSpin {
-  from {
-    transform: rotate(0deg);
-  }
+.sim-touch-btn::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #38bdf8;
+  box-shadow: 0 0 8px #38bdf8;
+}
 
-  to {
-    transform: rotate(360deg);
-  }
+.sim-touch-btn:hover,
+.sim-touch-btn.sim-hover {
+  transform: translate(-50%, -50%) scale(1.08);
+  background: rgba(10, 132, 255, 0.26);
+  border-color: #7dd3fc;
+}
+
+.sim-touch-btn.popped {
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(1.32);
+  pointer-events: none;
 }
 
 .target-burst {
   position: absolute;
-  width: 64px;
-  height: 64px;
+  width: 56px;
+  height: 56px;
   border-radius: 50%;
   border: 2.5px solid var(--green);
-  transform: translate(-50%, -50%) scale(0.8);
+  transform: translate(-50%, -50%) scale(0.75);
   pointer-events: none;
-  animation: orbBurst 0.55s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: orbBurst 0.52s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 @keyframes orbBurst {
   from {
     opacity: 0.95;
-    transform: translate(-50%, -50%) scale(0.8);
+    transform: translate(-50%, -50%) scale(0.75);
   }
 
   to {
     opacity: 0;
-    transform: translate(-50%, -50%) scale(2.2);
+    transform: translate(-50%, -50%) scale(2.1);
   }
 }
 
