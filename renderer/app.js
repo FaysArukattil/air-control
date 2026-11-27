@@ -511,10 +511,16 @@ bridge.onInit((d) => {
 // ---------- camera + model ----------
 async function start() {
   buildGestureGallery();
-  startHandAnimationLoop();
   let onboarded = false;
   try { onboarded = !!localStorage.getItem(ONBOARD_KEY); } catch { }
   setView(onboarded ? 'live' : 'onboarding');
+
+  // Let the onboarding entrance animation finish at a locked frame rate before
+  // initializing WebGL frame loops, webcam stream, and MediaPipe WASM.
+  if (!onboarded) {
+    await new Promise((r) => setTimeout(r, 950));
+  }
+  startHandAnimationLoop();
 
   if (!engine) makeEngine();
   try {
