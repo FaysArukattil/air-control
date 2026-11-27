@@ -181,6 +181,8 @@ function sampleCursorPos(framePos) {
   return [0.509, 0.571];
 }
 
+const IS_MAC = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || navigator.userAgent || '');
+
 function updateMoveCursorOverlay(canvas, sample, sx, sy) {
   const wrap = canvas.parentElement;
   if (!wrap) return;
@@ -192,7 +194,9 @@ function updateMoveCursorOverlay(canvas, sample, sx, sy) {
   if (!el) {
     el = document.createElement('div');
     el.className = 'anim-cursor';
-    el.innerHTML = `<svg width="26" height="26" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5.2 2.6L18.4 13.8l-5.7.8 2.9 5.9-2.2 1.1-2.9-5.9-5.3 4.3V2.6z" fill="#111216" stroke="#ffffff" stroke-width="1.55" stroke-linejoin="round"/></svg>`;
+    const fill = IS_MAC ? '#111216' : '#ffffff';
+    const stroke = IS_MAC ? '#ffffff' : '#111216';
+    el.innerHTML = `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5.2 2.6L18.4 13.8l-5.7.8 2.9 5.9-2.2 1.1-2.9-5.9-5.3 4.3V2.6z" fill="${fill}" stroke="${stroke}" stroke-width="1.55" stroke-linejoin="round"/></svg>`;
     wrap.appendChild(el);
   }
   const [hx, hy] = sampleCursorPos(sample.framePos || 0);
@@ -284,7 +288,7 @@ function makeTexture(gl) {
 
 function initWebGL(canvas) {
   const gl = canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: true })
-          || canvas.getContext('webgl', { alpha: true, premultipliedAlpha: true, antialias: true });
+    || canvas.getContext('webgl', { alpha: true, premultipliedAlpha: true, antialias: true });
   if (!gl) return null;
 
   const compile = (type, src) => {
@@ -327,13 +331,14 @@ function initWebGL(canvas) {
 
 function drawSequenceToCanvas(canvas, sample) {
   if (!sample) return;
+  const cssW = canvas.clientWidth;
+  const cssH = canvas.clientHeight;
+  if (!cssW || !cssH) return;
   const f0 = nearestLoaded(sample.seq0, sample.i0);
   const f1 = nearestLoaded(sample.seq1, sample.i1) || f0;
   if (!f0) return;
 
   const dpr = window.devicePixelRatio || 1;
-  const cssW = canvas.clientWidth || 180;
-  const cssH = canvas.clientHeight || 110;
   const targetW = Math.round(cssW * dpr);
   const targetH = Math.round(cssH * dpr);
   if (canvas.width !== targetW || canvas.height !== targetH) {

@@ -772,16 +772,15 @@ body {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 16px;
-  padding: 28px 0 10px;
+  gap: 14px;
+  padding: 24px 0 12px;
 }
 
 .demo-canvas-wrap {
   position: relative;
-  width: 100%;
-  max-width: 496px;
+  width: 340px;
+  max-width: 100%;
   aspect-ratio: 16 / 10;
-  max-height: 312px;
   flex: 0 0 auto;
   overflow: hidden;
   background: transparent;
@@ -983,6 +982,11 @@ body {
 .v-cursor.rclick {
   transform: translate(-5px, -3px) scale(1.22);
   filter: drop-shadow(0 0 14px rgba(56, 189, 248, 0.85));
+}
+
+.practice-view.phase-try.hand-active,
+.practice-view.phase-try.hand-active * {
+  cursor: none !important;
 }
 
 /* Interactive Targets */
@@ -1375,7 +1379,10 @@ body {
 
 .spotlight-stage {
   position: relative;
-  height: 210px;
+  width: 320px;
+  max-width: 100%;
+  aspect-ratio: 16 / 10;
+  margin: 0 auto;
   border-radius: var(--radius-md);
   background: var(--bg);
   border: 1px solid var(--line);

@@ -71,6 +71,20 @@ function clearAutoAdvance() {
   }
 }
 
+let handCursorActive = false;
+const isMacPlatform = /mac/i.test(navigator.platform || navigator.userAgent || '');
+const vCursorPath = $('v-cursor-path');
+if (vCursorPath) {
+  vCursorPath.setAttribute('fill', isMacPlatform ? '#111216' : '#ffffff');
+  vCursorPath.setAttribute('stroke', isMacPlatform ? '#ffffff' : '#111216');
+}
+
+function syncVirtualCursor() {
+  const show = activeView === 'practice' && pracPhase === 'try' && handCursorActive;
+  $('v-cursor').classList.toggle('visible', show);
+  $('view-practice').classList.toggle('hand-active', show);
+}
+
 function setView(view) {
   clearAutoAdvance();
   if (typeof clearDemoPrompt === 'function') clearDemoPrompt();
@@ -78,8 +92,9 @@ function setView(view) {
     bridge.send({ type: 'up' });
   }
   activeView = view;
+  handCursorActive = false;
   $('topbar').classList.toggle('hidden', view === 'onboarding' || view === 'practice');
-  $('v-cursor').classList.toggle('visible', view === 'practice');
+  syncVirtualCursor();
   document.querySelectorAll('.view').forEach((el) => el.classList.remove('active'));
   const viewEl = $('view-' + view);
   if (view === 'onboarding') void viewEl.offsetWidth;
@@ -223,6 +238,8 @@ function clearDemoPrompt() {
 function setPracticePhase(phase) {
   pracPhase = phase;
   clearDemoPrompt();
+  if (phase === 'demo') handCursorActive = false;
+  syncVirtualCursor();
   const root = $('view-practice');
   root.classList.toggle('phase-demo', phase === 'demo');
   root.classList.toggle('phase-try', phase === 'try');
@@ -443,6 +460,10 @@ function handlePracticeEvent(ev) {
   const ch = CHALLENGES[pracIdx];
 
   if (ev.type === 'move') {
+    if (pracPhase === 'try' && !handCursorActive) {
+      handCursorActive = true;
+      syncVirtualCursor();
+    }
     simState.vx = (ev.x / Math.max(1, screenSize.w)) * window.innerWidth;
     simState.vy = (ev.y / Math.max(1, screenSize.h)) * window.innerHeight;
     vc.style.left = simState.vx.toFixed(1) + 'px';
@@ -518,13 +539,15 @@ function handlePracticeEvent(ev) {
   }
 }
 
-// Mouse mirror fallback inside Practice so users can also test/interact with mouse
+// Mouse fallback inside Practice: hide #v-cursor so only the device's single native pointer is shown
 window.addEventListener('mousemove', (e) => {
   if (activeView !== 'practice') return;
+  if (handCursorActive) {
+    handCursorActive = false;
+    syncVirtualCursor();
+  }
   simState.vx = e.clientX;
   simState.vy = e.clientY;
-  $('v-cursor').style.left = simState.vx + 'px';
-  $('v-cursor').style.top = simState.vy + 'px';
   updatePracticeHovers();
 });
 
