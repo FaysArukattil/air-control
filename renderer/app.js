@@ -105,15 +105,16 @@ function setView(view) {
 document.querySelectorAll('.nav-btn').forEach((btn) => {
   btn.onclick = () => setView(btn.dataset.view);
 });
-$('goto-practice').onclick = () => { pracIdx = 0; setView('practice'); };
+$('goto-practice').onclick = () => { pracIdx = 0; pracPhase = 'demo'; setView('practice'); };
 $('goto-gestures').onclick = () => setView('gestures');
-$('gallery-practice').onclick = () => { pracIdx = 0; setView('practice'); };
+$('gallery-practice').onclick = () => { pracIdx = 0; pracPhase = 'demo'; setView('practice'); };
 
 // ---------- onboarding ----------
 $('open-welcome').onclick = () => setView('onboarding');
 $('onboard-start').onclick = () => {
   try { localStorage.setItem(ONBOARD_KEY, '1'); } catch { }
   pracIdx = 0;
+  pracPhase = 'demo';
   pracDone.fill(false);
   Object.assign(simState, { targetIdx: 0, menuOpen: false, vol: 50, volUp: false, volDn: false, bri: 55, briUp: false, briDn: false, reelIdx: 0, reelNext: false, reelPrev: false });
   setView('practice');
@@ -159,6 +160,7 @@ $('spotlight-modal').onclick = (e) => { if (e.target === $('spotlight-modal')) $
 $('spot-practice').onclick = () => {
   $('spotlight-modal').classList.remove('open');
   pracIdx = CHALLENGE_INDEX_BY_GESTURE[spotlightGestureId] ?? 0;
+  pracPhase = 'demo';
   setView('practice');
 };
 
@@ -167,48 +169,50 @@ const CHALLENGES = [
   {
     id: 'move',
     gestureId: 'move',
-    badge: '1 of 6 · Open Palm',
+    badge: 'Open Palm',
     title: 'Move the Cursor',
-    desc: 'Move your open palm to guide the pointer into all 3 target rings.',
+    desc: 'Move your open palm in mid-air to steer the cursor.',
   },
   {
     id: 'click',
     gestureId: 'click',
-    badge: '2 of 6 · Thumb + Index',
+    badge: 'Thumb + Index',
     title: 'Tap a Button',
-    desc: 'Aim at the button below, then pinch thumb and index together and release.',
+    desc: 'Pinch thumb and index fingertips together cleanly to click.',
   },
   {
     id: 'rclick',
     gestureId: 'rclick',
-    badge: '3 of 6 · Thumb + Pinky',
-    title: 'More Options (Right Click)',
-    desc: 'Hover over the card, then tap thumb and pinky together to open its menu.',
+    badge: 'Thumb + Pinky',
+    title: 'Right Click Menu',
+    desc: 'Tap thumb and pinky together to open context options.',
   },
   {
     id: 'volume',
     gestureId: 'volume',
-    badge: '4 of 6 · Fist + Thumb',
+    badge: 'Fist + Thumb',
     title: 'Volume Up & Down',
-    desc: 'Make a fist with your thumb out. Tilt up to raise volume, then down to lower it.',
+    desc: 'Fist with thumb out — tilt up to raise or down to lower.',
   },
   {
     id: 'brightness',
     gestureId: 'brightness',
-    badge: '5 of 6 · Shaka',
+    badge: 'Shaka Pose',
     title: 'Brightness Up & Down',
-    desc: 'Extend thumb and pinky. Tilt thumb up to brighten, then down to dim.',
+    desc: 'Extend thumb and pinky — tilt up to brighten or down to dim.',
   },
   {
     id: 'reels',
     gestureId: 'reels',
-    badge: '6 of 6 · V-Sign & Rock-Sign',
-    title: 'Scroll Reels & Pages',
-    desc: 'Hold a V-sign for Next, then a Rock-sign for Previous.',
+    badge: 'V-Sign · Rock-Sign',
+    title: 'Skip Reels & Scroll',
+    desc: 'Hold a V-sign for Next, or a Rock-sign for Previous.',
   },
 ];
 
 let pracIdx = 0;
+let pracPhase = 'demo'; // 'demo' | 'try'
+let demoPromptTimer = null;
 const pracDone = new Array(CHALLENGES.length).fill(false);
 const simState = {
   vx: window.innerWidth / 2,
@@ -222,14 +226,36 @@ const simState = {
 
 const MOVE_TARGETS = [
   { x: 24, y: 34 },
-  { x: 60, y: 28 },
-  { x: 40, y: 74 },
+  { x: 64, y: 28 },
+  { x: 42, y: 72 },
 ];
 const REEL_ITEMS = [
   { title: 'Reel 1 · Spatial Audio', sub: 'V-sign for Next' },
   { title: 'Reel 2 · Air Control', sub: 'Rock-sign for Previous' },
   { title: 'Reel 3 · On-Device AI', sub: 'V-sign or Rock-sign' },
 ];
+
+function clearDemoPrompt() {
+  if (demoPromptTimer) { clearTimeout(demoPromptTimer); demoPromptTimer = null; }
+}
+
+function setPracticePhase(phase) {
+  pracPhase = phase;
+  clearDemoPrompt();
+  const root = $('view-practice');
+  root.classList.toggle('phase-demo', phase === 'demo');
+  root.classList.toggle('phase-try', phase === 'try');
+  const ask = $('demo-ask');
+  if (phase === 'demo') {
+    ask.classList.remove('prompt-ready');
+    demoPromptTimer = setTimeout(() => {
+      demoPromptTimer = null;
+      if (activeView === 'practice' && pracPhase === 'demo') {
+        ask.classList.add('prompt-ready');
+      }
+    }, 1250);
+  }
+}
 
 function setFeedback(text, ok = false) {
   const el = $('practice-feedback');
@@ -240,12 +266,13 @@ function setFeedback(text, ok = false) {
 function scheduleAdvance() {
   clearAutoAdvance();
   const isLast = pracIdx === CHALLENGES.length - 1;
-  setFeedback(isLast ? 'All simulations complete. Advancing to Live…' : 'Complete — moving to next simulation…', true);
+  setFeedback(isLast ? 'All complete — switching to Live…' : 'Nice! Moving to next gesture…', true);
   autoAdvanceTimer = setTimeout(() => {
     autoAdvanceTimer = null;
     if (activeView !== 'practice') return;
     if (pracIdx < CHALLENGES.length - 1) {
       pracIdx++;
+      pracPhase = 'demo';
       renderChallenge();
     } else {
       setView('live');
@@ -267,15 +294,25 @@ function renderStepDots() {
     const dot = document.createElement('button');
     dot.className = 'step-dot' + (i === pracIdx ? ' active' : pracDone[i] ? ' done' : '');
     dot.title = c.title;
-    dot.onclick = () => { clearAutoAdvance(); pracIdx = i; renderChallenge(); };
+    dot.onclick = () => { clearAutoAdvance(); pracIdx = i; pracPhase = 'demo'; renderChallenge(); };
     wrap.appendChild(dot);
   });
+}
+
+function spawnTargetBurst(xPct, yPct) {
+  const arena = $('arena');
+  const burst = document.createElement('div');
+  burst.className = 'target-burst';
+  burst.style.left = xPct + '%';
+  burst.style.top = yPct + '%';
+  arena.appendChild(burst);
+  setTimeout(() => burst.remove(), 580);
 }
 
 function renderChallenge() {
   const ch = CHALLENGES[pracIdx];
   const g = GESTURE_BY_ID[ch.gestureId];
-  $('practice-step-label').textContent = `Simulation ${pracIdx + 1} of ${CHALLENGES.length}`;
+  $('practice-step-label').textContent = `${pracIdx + 1} of ${CHALLENGES.length}`;
   $('coach-canvas').dataset.handGesture = g.id;
   $('coach-badge').textContent = ch.badge;
   $('coach-title').textContent = ch.title;
@@ -283,6 +320,7 @@ function renderChallenge() {
   $('prac-prev').disabled = pracIdx === 0;
   $('prac-next').textContent = pracIdx === CHALLENGES.length - 1 ? 'Finish' : 'Next';
   renderStepDots();
+  setPracticePhase(pracPhase);
 
   const stage = $('arena-stage');
   stage.innerHTML = '';
@@ -290,8 +328,11 @@ function renderChallenge() {
   if (ch.id === 'move') {
     const t = MOVE_TARGETS[simState.targetIdx % MOVE_TARGETS.length];
     stage.innerHTML = `
-      <div class="target-ring" id="sim-target" style="left:${t.x}%;top:${t.y}%">${simState.targetIdx + 1}/3</div>
-      <div class="check-chips">
+      <div class="target-orb" id="sim-target" style="left:${t.x}%;top:${t.y}%">
+        <div class="target-orb-halo"></div>
+        <div class="target-orb-core">${simState.targetIdx + 1}/3</div>
+      </div>
+      <div class="check-chips" style="margin-top:auto">
         <span class="check-chip ${simState.targetIdx > 0 || pracDone[0] ? 'done' : ''}">Target 1</span>
         <span class="check-chip ${simState.targetIdx > 1 || pracDone[0] ? 'done' : ''}">Target 2</span>
         <span class="check-chip ${pracDone[0] ? 'done' : ''}">Target 3</span>
@@ -302,12 +343,12 @@ function renderChallenge() {
   } else if (ch.id === 'click') {
     stage.innerHTML = `
       <button type="button" class="sim-tap-btn ${pracDone[1] ? 'hit' : ''}" id="sim-tap-btn">
-        ${pracDone[1] ? 'Button Tapped' : 'Tap with Thumb + Index'}
+        ${pracDone[1] ? 'Button Tapped ✓' : 'Pinch Thumb + Index Here'}
       </button>
     `;
     $('sim-tap-btn').onclick = () => completeChallenge(1);
     if (pracDone[1] && !autoAdvanceTimer) setFeedback('Left tap complete. Pinch Next to continue.', true);
-    else if (!pracDone[1]) setFeedback('Aim at the button and pinch thumb + index.');
+    else if (!pracDone[1]) setFeedback('Aim over the pill button and pinch thumb + index.');
   } else if (ch.id === 'rclick') {
     stage.innerHTML = `
       <div class="sim-rclick-zone" id="sim-rclick-zone">
@@ -322,7 +363,7 @@ function renderChallenge() {
     `;
     $('sim-rclick-zone').oncontextmenu = (e) => { e.preventDefault(); simState.menuOpen = true; completeChallenge(2); };
     if (pracDone[2] && !autoAdvanceTimer) setFeedback('Context menu opened. Pinch Next to continue.', true);
-    else if (!pracDone[2]) setFeedback('Aim over the card and pinch thumb + pinky.');
+    else if (!pracDone[2]) setFeedback('Aim over the card and tap thumb + pinky.');
   } else if (ch.id === 'volume') {
     stage.innerHTML = `
       <div class="meter-box">
@@ -337,9 +378,11 @@ function renderChallenge() {
     if (pracDone[3] && !autoAdvanceTimer) setFeedback('Volume control complete. Pinch Next to continue.', true);
     else if (!pracDone[3]) setFeedback('Fist + thumb out: tilt up, then down.');
   } else if (ch.id === 'brightness') {
-    const glow = 0.4 + (simState.bri / 100) * 0.6;
+    const glow = 0.45 + (simState.bri / 100) * 0.55;
+    const scale = 0.8 + (simState.bri / 100) * 0.35;
     stage.innerHTML = `
       <div class="meter-box" style="filter:brightness(${glow.toFixed(2)})">
+        <div class="sun-orb" style="transform:scale(${scale.toFixed(2)})"></div>
         <div class="meter-head"><span>Brightness</span><span>${simState.bri}%</span></div>
         <div class="meter-track"><div class="meter-fill" style="width:${simState.bri}%"></div></div>
         <div class="check-chips">
@@ -353,8 +396,8 @@ function renderChallenge() {
   } else if (ch.id === 'reels') {
     const item = REEL_ITEMS[simState.reelIdx];
     stage.innerHTML = `
-      <div class="sim-reel-deck">
-        <strong style="font-size:14px;">${item.title}</strong>
+      <div class="sim-reel-deck" key="${simState.reelIdx}">
+        <strong style="font-size:15px;">${item.title}</strong>
         <span style="font-size:12px;color:var(--text-sec);">${item.sub}</span>
       </div>
       <div class="check-chips">
@@ -368,14 +411,35 @@ function renderChallenge() {
 }
 
 function isCursorAt(el) {
-  if (!el || el.disabled) return false;
+  if (!el || el.disabled || el.offsetParent === null) return false;
   const r = el.getBoundingClientRect();
   if (r.width === 0 || r.height === 0) return false;
   return simState.vx >= r.left - 8 && simState.vx <= r.right + 8 && simState.vy >= r.top - 8 && simState.vy <= r.bottom + 8;
 }
 
 function updatePracticeHovers() {
+  const arena = $('arena');
+  if (arena && pracPhase === 'try') {
+    const ar = arena.getBoundingClientRect();
+    if (ar.width > 0 && ar.height > 0) {
+      arena.style.setProperty('--mx', (simState.vx - ar.left).toFixed(1) + 'px');
+      arena.style.setProperty('--my', (simState.vy - ar.top).toFixed(1) + 'px');
+    }
+  }
+
+  let anyHover = false;
+  const target = $('sim-target');
+  if (target && pracPhase === 'try') {
+    const tr = target.getBoundingClientRect();
+    const d = Math.hypot(simState.vx - (tr.left + tr.width / 2), simState.vy - (tr.top + tr.height / 2));
+    const prox = Math.max(0, Math.min(1, 1 - (d - 28) / 140));
+    target.style.setProperty('--prox', prox.toFixed(3));
+    if (prox > 0.35) anyHover = true;
+  }
+
   const candidates = [
+    $('prac-try-btn'),
+    $('prac-watch-btn'),
     $('sim-tap-btn'),
     $('sim-rclick-zone'),
     $('prac-next'),
@@ -383,8 +447,11 @@ function updatePracticeHovers() {
     ...document.querySelectorAll('.nav-btn'),
   ].filter(Boolean);
   for (const el of candidates) {
-    el.classList.toggle('sim-hover', isCursorAt(el));
+    const h = isCursorAt(el);
+    el.classList.toggle('sim-hover', h);
+    if (h) anyHover = true;
   }
+  $('v-cursor').classList.toggle('hovering', anyHover);
 }
 
 function handlePracticeEvent(ev) {
@@ -398,12 +465,14 @@ function handlePracticeEvent(ev) {
     vc.style.top = simState.vy.toFixed(1) + 'px';
     updatePracticeHovers();
 
-    if (ch.id === 'move' && !pracDone[0]) {
+    if (pracPhase === 'try' && ch.id === 'move' && !pracDone[0]) {
       const target = $('sim-target');
       if (target) {
         const tr = target.getBoundingClientRect();
         const tx = tr.left + tr.width / 2, ty = tr.top + tr.height / 2;
-        if (Math.hypot(simState.vx - tx, simState.vy - ty) < 34) {
+        if (Math.hypot(simState.vx - tx, simState.vy - ty) < 38) {
+          const hit = MOVE_TARGETS[simState.targetIdx % MOVE_TARGETS.length];
+          spawnTargetBurst(hit.x, hit.y);
           simState.targetIdx++;
           if (simState.targetIdx >= MOVE_TARGETS.length) completeChallenge(0);
           else renderChallenge();
@@ -412,8 +481,9 @@ function handlePracticeEvent(ev) {
     }
   } else if (ev.type === 'down') {
     vc.classList.add('down');
-    // Test cursor can click ANY interactive button in Practice (including Next, Back, Tap Button, nav pills)
     const clickables = [
+      $('prac-try-btn'),
+      $('prac-watch-btn'),
       $('sim-tap-btn'),
       $('prac-next'),
       $('prac-prev'),
@@ -431,11 +501,11 @@ function handlePracticeEvent(ev) {
   } else if (ev.type === 'rclick') {
     vc.classList.add('rclick');
     setTimeout(() => vc.classList.remove('rclick'), 220);
-    if (ch.id === 'rclick' && isCursorAt($('sim-rclick-zone'))) {
+    if (pracPhase === 'try' && ch.id === 'rclick' && isCursorAt($('sim-rclick-zone'))) {
       simState.menuOpen = true;
       completeChallenge(2);
     }
-  } else if (ev.type === 'knob') {
+  } else if (ev.type === 'knob' && pracPhase === 'try') {
     if (ev.target === 'volume' && ch.id === 'volume') {
       simState.vol = Math.min(100, Math.max(0, simState.vol + ev.amount * 4));
       if (ev.amount > 0) simState.volUp = true;
@@ -449,7 +519,7 @@ function handlePracticeEvent(ev) {
       if (simState.briUp && simState.briDn) completeChallenge(4);
       else renderChallenge();
     }
-  } else if (ev.type === 'reel') {
+  } else if (ev.type === 'reel' && pracPhase === 'try') {
     if (ch.id === 'reels') {
       if (ev.dir === 'next') {
         simState.reelIdx = (simState.reelIdx + 1) % REEL_ITEMS.length;
@@ -464,7 +534,7 @@ function handlePracticeEvent(ev) {
   }
 }
 
-// Mouse mirror fallback inside Practice so users can also move/click with mouse
+// Mouse mirror fallback inside Practice so users can also test/interact with mouse
 window.addEventListener('mousemove', (e) => {
   if (activeView !== 'practice') return;
   simState.vx = e.clientX;
@@ -474,14 +544,22 @@ window.addEventListener('mousemove', (e) => {
   updatePracticeHovers();
 });
 
+$('prac-try-btn').onclick = () => {
+  setPracticePhase('try');
+};
+$('prac-watch-btn').onclick = () => {
+  clearAutoAdvance();
+  setPracticePhase('demo');
+};
 $('prac-prev').onclick = () => {
   clearAutoAdvance();
-  if (pracIdx > 0) { pracIdx--; renderChallenge(); }
+  if (pracIdx > 0) { pracIdx--; pracPhase = 'demo'; renderChallenge(); }
 };
 $('prac-next').onclick = () => {
   clearAutoAdvance();
   if (pracIdx < CHALLENGES.length - 1) {
     pracIdx++;
+    pracPhase = 'demo';
     renderChallenge();
   } else {
     setView('live');

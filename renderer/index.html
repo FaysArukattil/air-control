@@ -46,30 +46,30 @@
         <ul class="onboard-points" aria-label="Highlights">
           <li class="onboard-point anim-step anim-s4">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M5 3l14 9-7 1.8-3.2 6.2L5 3z"/>
+              <path d="M12 4v16"/><path d="m8 8 4-4 4 4"/><path d="m8 16 4 4 4-4"/>
             </svg>
-            <span>Control cursor smoothly</span>
+            <span>Easy reel skipping in mid-air, hands-free</span>
           </li>
 
           <li class="onboard-point anim-step anim-s5">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>
+            </svg>
+            <span>Instant brightness &amp; volume adjusting</span>
+          </li>
+
+          <li class="onboard-point anim-step anim-s6">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <rect x="6" y="3" width="12" height="18" rx="6"/><path d="M12 3v7"/><path d="M6 10h12"/>
             </svg>
             <span>Left &amp; right mouse click</span>
           </li>
 
-          <li class="onboard-point anim-step anim-s6">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M12 4v16"/><path d="m8 8 4-4 4 4"/><path d="m8 16 4 4 4-4"/>
-            </svg>
-            <span>Easy reel skipping</span>
-          </li>
-
           <li class="onboard-point anim-step anim-s7">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>
+              <path d="M5 3l14 9-7 1.8-3.2 6.2L5 3z"/>
             </svg>
-            <span>Instant brightness &amp; volume adjusting</span>
+            <span>Control cursor</span>
           </li>
         </ul>
 
@@ -134,37 +134,48 @@
     </main>
 
     <!-- VIEW 2: INTERACTIVE SIMULATION -->
-    <section id="view-practice" class="view">
-      <div class="practice-header">
-        <div>
-          <div class="practice-step-label" id="practice-step-label">Simulation 1 of 6</div>
-          <div class="practice-sub">OS input paused — test cursor works on all buttons here</div>
-        </div>
+    <section id="view-practice" class="view practice-view phase-demo">
+      <div class="prac-bar">
+        <span class="prac-step-pill" id="practice-step-label">1 of 6</span>
         <div id="step-dots" class="step-dots"></div>
+        <button id="prac-watch-btn" class="prac-mini-btn" type="button">Watch Demo</button>
       </div>
 
-      <div class="coach-card">
-        <div class="coach-anim"><canvas id="coach-canvas" data-hand-gesture="move"></canvas></div>
-        <div class="coach-meta">
+      <!-- PHASE 1: FRONT & CENTER HAND ANIMATION SHOWCASE -->
+      <div class="demo-stage" id="demo-stage">
+        <div class="demo-canvas-wrap">
+          <canvas id="coach-canvas" data-hand-gesture="move"></canvas>
+        </div>
+
+        <div class="demo-copy">
           <span class="coach-badge" id="coach-badge">Open Palm</span>
-          <h2 id="coach-title">Move Cursor</h2>
-          <p id="coach-desc">Move your open palm to steer the pointer into each target.</p>
+          <h2 class="demo-title" id="coach-title">Move the Cursor</h2>
+          <p class="demo-desc" id="coach-desc">Move your open palm to steer the pointer.</p>
+        </div>
+
+        <div class="demo-ask" id="demo-ask">
+          <span class="demo-ask-label">Ready to try it?</span>
+          <button id="prac-try-btn" class="cta-primary demo-try-btn" type="button">Try It</button>
         </div>
       </div>
 
-      <div class="arena" id="arena">
-        <div class="arena-stage" id="arena-stage"></div>
-        <div class="arena-pip">
-          <canvas id="pip-canvas"></canvas>
-          <span class="arena-pip-mode" id="pip-mode">No hand</span>
+      <!-- PHASE 2: FULL-SCREEN INTERACTIVE TARGET ARENA -->
+      <div class="try-stage" id="try-stage">
+        <div class="arena" id="arena">
+          <div class="arena-spotlight" id="arena-spotlight" aria-hidden="true"></div>
+          <div class="arena-stage" id="arena-stage"></div>
+          <div class="arena-pip">
+            <canvas id="pip-canvas"></canvas>
+            <span class="arena-pip-mode" id="pip-mode">No hand</span>
+          </div>
         </div>
-      </div>
 
-      <div class="practice-footer">
-        <div class="practice-feedback" id="practice-feedback">Show your hand to the camera to begin…</div>
-        <div style="display:flex;gap:8px;flex-shrink:0;">
-          <button id="prac-prev" class="btn ghost">Back</button>
-          <button id="prac-next" class="btn primary">Next</button>
+        <div class="practice-footer">
+          <div class="practice-feedback" id="practice-feedback">Move your hand to begin…</div>
+          <div class="prac-nav-btns">
+            <button id="prac-prev" class="btn ghost">Back</button>
+            <button id="prac-next" class="btn primary">Next</button>
+          </div>
         </div>
       </div>
     </section>
