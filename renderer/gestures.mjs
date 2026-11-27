@@ -27,6 +27,7 @@ export const DEFAULTS = {
   // Stillness: the cursor ignores target changes smaller than this (screen px).
   deadzonePx: 9,
   resync: 0,               // 0 = pure relative/clutch behaviour (offset is kept)
+  edgePull: 1,             // hand past the zone edge and still moving outward: spend the leftover offset (1 = cursor moves 2x there, 0 = off)
   // pinch = thumb tip <-> fingertip distance divided by palm length
   pinchClose: 0.22,
   pinchOpen: 0.40,
@@ -117,6 +118,7 @@ export class GestureEngine {
     this.fx = new OneEuro(this.o.minCutoff, this.o.beta);
     this.fy = new OneEuro(this.o.minCutoff, this.o.beta);
     this.pos = null;
+    this.lastPos = null;
     this.cf = null;
     this.cursor = null;
     this.off = { x: 0, y: 0 };
@@ -158,10 +160,16 @@ export class GestureEngine {
   }
 
   // Move toward the target only once it leaves the dead zone (hand still => pointer still).
+  // If the target lies off-screen, the cursor stops at the edge AND the overshoot is absorbed into the
+  // offset, exactly like a real mouse pushed against the screen edge. Without this the offset could
+  // grow so large that part of the screen became unreachable (the "invisible wall").
   _follow(target) {
     const W = this.screen.w - 1, H = this.screen.h - 1;
-    if (!this.cf) { this.cf = { x: clamp(target.x, 0, W), y: clamp(target.y, 0, H) }; this._emitCursor(); return; }
-    const dx = target.x - this.cf.x, dy = target.y - this.cf.y;
+    const tx = clamp(target.x, 0, W), ty = clamp(target.y, 0, H);
+    this.off.x += tx - target.x;
+    this.off.y += ty - target.y;
+    if (!this.cf) { this.cf = { x: tx, y: ty }; this._emitCursor(); return; }
+    const dx = tx - this.cf.x, dy = ty - this.cf.y;
     const d = Math.hypot(dx, dy);
     const dz = this.o.deadzonePx;
     if (d <= dz) return;
@@ -170,6 +178,20 @@ export class GestureEngine {
     this.cf.y = clamp(this.cf.y + dy * k, 0, H);
     if (this.o.resync) { this.off.x *= 1 - this.o.resync; this.off.y *= 1 - this.o.resync; }
     this._emitCursor();
+  }
+
+  // The offset (cursor minus hand) is kept while you reposition with a fist / pinch, like lifting a mouse.
+  // If the hand is already past the edge of the active zone and still moving outward while the offset
+  // points the other way, spend that offset so "hand at the zone edge" means "cursor at the screen edge"
+  // again. This guarantees the whole screen stays reachable without leaving the camera view.
+  _edgePull(dx, dy) {
+    const k = this.o.edgePull;
+    if (!k || !this.pos) return;
+    const W = this.screen.w - 1, H = this.screen.h - 1, p = this.pos, off = this.off;
+    if (p.x < 0 && dx < 0 && off.x > 0) off.x = Math.max(0, off.x + dx * k);
+    else if (p.x > W && dx > 0 && off.x < 0) off.x = Math.min(0, off.x + dx * k);
+    if (p.y < 0 && dy < 0 && off.y > 0) off.y = Math.max(0, off.y + dy * k);
+    else if (p.y > H && dy > 0 && off.y < 0) off.y = Math.min(0, off.y + dy * k);
   }
 
   _rebase() {
@@ -221,13 +243,20 @@ export class GestureEngine {
 
     const hw = o.zoneHalfW / o.sensitivity;
     const hh = o.zoneHalfH / o.sensitivity;
-    const nx = clamp(((1 - ax) - 0.5) / (2 * hw) + 0.5, 0, 1);
-    const ny = clamp((ay - 0.5) / (2 * hh) + 0.5, 0, 1);
+    // NOT clamped to 0..1: the hand may travel past the active zone (up to the camera edge). Capping it here
+    // is what created the invisible wall once the offset (see _rebase) was non-zero. _follow() clamps the
+    // final cursor to the screen; the wide bound below is only a numeric safety net.
+    const nx = clamp(((1 - ax) - 0.5) / (2 * hw) + 0.5, -2, 3);
+    const ny = clamp((ay - 0.5) / (2 * hh) + 0.5, -2, 3);
     const ts = t / 1000;
     this.pos = {
       x: this.fx.filter(nx * this.screen.w, ts),
       y: this.fy.filter(ny * this.screen.h, ts),
     };
+
+    const dpx = this.lastPos ? this.pos.x - this.lastPos.x : 0;
+    const dpy = this.lastPos ? this.pos.y - this.lastPos.y : 0;
+    this.lastPos = { x: this.pos.x, y: this.pos.y };
 
     const [ri, rm, rr, rp] = ratios;
 
@@ -349,7 +378,7 @@ export class GestureEngine {
     if (reelFreeze) this.freezeUntil = t + o.freezeMs;
     const frozen = this.fist || thumbPose || reelFreeze || (!this.dragging && (this.pinched || approaching || t < this.freezeUntil));
     if (frozen) this._rebase();
-    else this._follow({ x: this.pos.x + this.off.x, y: this.pos.y + this.off.y });
+    else { this._edgePull(dpx, dpy); this._follow({ x: this.pos.x + this.off.x, y: this.pos.y + this.off.y }); }
 
     const mode = thumbPose ? this.tpTarget
       : reelPose ? (this.reelFired ? 'reelDone' : 'reel')

@@ -355,5 +355,72 @@ const rot = (lm, deg) => { const a = deg * Math.PI / 180, c = Math.cos(a), s = M
   ok(reels(r.events).length === 0, 'thumb+pinky pinch is not a reel');
 }
 
+// 17. No invisible wall: after ANY gesture that freezes/rebases the pointer, the whole screen stays reachable.
+{
+  // hand whose palm anchor maps to screen x = sx (zone is 0.36 wide, mirrored) / y = sy
+  const at = (sx, sy = 540, extra = {}) => {
+    const ax = 1 - ((sx / SCREEN.w - 0.5) * 0.36 + 0.5);
+    const ay = (sy / SCREEN.h - 0.5) * 0.26 + 0.5;
+    return hand({ cx: ax - 0.0065, cy: ay + 0.07475, ...extra });
+  };
+  const sweepX = (r, from, to, extra) => {
+    const n = r.events.length, dir = to > from ? 1 : -1;
+    for (let x = from; dir > 0 ? x <= to : x >= to; x += 20 * dir) r.wait(32, at(x, 540, extra));
+    const xs = r.events.slice(n).filter(e => e.type === 'move').map(e => e.x);
+    return xs.length ? { min: Math.min(...xs), max: Math.max(...xs) } : { min: NaN, max: NaN };
+  };
+  const reachesBoth = (r) => {
+    const a = sweepX(r, 2300, -400), b = sweepX(r, -400, 2300);
+    return Math.min(a.min, b.min) < 40 && Math.max(a.max, b.max) > SCREEN.w - 40;
+  };
+
+  { // fist clutch, repositioned to the right edge of the zone
+    const r = run(); r.wait(400, at(960));
+    r.wait(300, at(960, 540, { fist: true })); r.wait(300, at(1900, 540, { fist: true })); r.wait(300, at(1900));
+    ok(reachesBoth(r), 'after fist clutch at the zone edge, cursor still reaches both screen edges');
+  }
+  { // fist clutch, repositioned to the left edge of the zone
+    const r = run(); r.wait(400, at(960));
+    r.wait(300, at(960, 540, { fist: true })); r.wait(300, at(20, 540, { fist: true })); r.wait(300, at(20));
+    ok(reachesBoth(r), 'after fist clutch at the OTHER zone edge, cursor still reaches both screen edges');
+  }
+  { // pinch-drag far to the right, release, then sweep
+    const r = run(); r.wait(400, at(300));
+    r.wait(200, at(300, 540, { pinch: true })); r.wait(300, at(1700, 540, { pinch: true })); r.wait(300, at(1700));
+    ok(reachesBoth(r), 'after a pinch-drag, cursor still reaches both screen edges');
+  }
+  { // click (quick pinch) while the hand is at the zone edge
+    const r = run(); r.wait(400, at(1900));
+    r.wait(150, at(1900, 540, { pinch: true })); r.wait(300, at(1900));
+    ok(reachesBoth(r), 'after a click at the zone edge, cursor still reaches both screen edges');
+  }
+  { // vertical: clutch at the bottom of the zone, then sweep the full height
+    const r = run(); r.wait(400, at(960, 540));
+    r.wait(300, at(960, 540, { fist: true })); r.wait(300, at(960, 1070, { fist: true })); r.wait(300, at(960, 1070));
+    const n = r.events.length;
+    for (let y = 1300; y >= -250; y -= 15) r.wait(32, at(960, y));
+    for (let y = -250; y <= 1300; y += 15) r.wait(32, at(960, y));
+    const ys = r.events.slice(n).filter(e => e.type === 'move').map(e => e.y);
+    ok(Math.min(...ys) < 40 && Math.max(...ys) > SCREEN.h - 40, 'after a clutch at the bottom of the zone, cursor still reaches top and bottom');
+  }
+  { // stress: many random clutch / pinch / reposition cycles, then a full sweep must still reach both edges
+    let seed = 12345; const rnd = () => (seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296;
+    const r = run(); r.wait(400, at(960));
+    for (let i = 0; i < 40; i++) {
+      const x = Math.round(rnd() * 1900), kind = Math.floor(rnd() * 3);
+      if (kind === 0) { r.wait(150, at(x, 540, { fist: true })); r.wait(150, at(x)); }
+      else if (kind === 1) { r.wait(120, at(x, 540, { pinch: true })); r.wait(150, at(x)); }
+      else r.wait(200, at(x));
+    }
+    ok(reachesBoth(r), 'stress: 40 random clutch/pinch/move cycles never create a wall');
+  }
+  { // the cursor never leaves the screen
+    const r = run(); r.wait(300, at(960));
+    for (let x = 0; x <= 1900; x += 50) r.wait(32, at(x, 0));
+    const mv = r.events.filter(e => e.type === 'move');
+    ok(mv.every(e => e.x >= 0 && e.x <= SCREEN.w - 1 && e.y >= 0 && e.y <= SCREEN.h - 1), 'cursor always stays inside the screen');
+  }
+}
+
 console.log(failures ? `\n${failures} FAILED` : '\nall passed');
 process.exit(failures ? 1 : 0);
