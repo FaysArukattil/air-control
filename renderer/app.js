@@ -62,21 +62,7 @@ $('savelog').onclick = async () => {
   if (p) msg('Saved ' + rows.length + ' frames to ' + p);
 };
 
-// ---------- navigation & badges ----------
-function updateBadge() {
-  const b = $('state');
-  if (activeView === 'practice') {
-    b.textContent = 'Sandbox';
-    b.className = 'badge sim';
-  } else if (activeView === 'gestures') {
-    b.textContent = 'Paused';
-    b.className = 'badge off';
-  } else {
-    b.textContent = landmarker ? 'Active' : 'Starting';
-    b.className = 'badge ' + (landmarker ? 'on' : 'off');
-  }
-}
-
+// ---------- navigation ----------
 let autoAdvanceTimer = null;
 function clearAutoAdvance() {
   if (autoAdvanceTimer) {
@@ -87,30 +73,25 @@ function clearAutoAdvance() {
 
 function setView(view) {
   clearAutoAdvance();
+  if (typeof clearDemoPrompt === 'function') clearDemoPrompt();
   if (activeView === 'live' && view !== 'live') {
     bridge.send({ type: 'up' });
   }
   activeView = view;
-  $('topbar').classList.toggle('hidden', view === 'onboarding');
+  $('topbar').classList.toggle('hidden', view === 'onboarding' || view === 'practice');
   $('v-cursor').classList.toggle('visible', view === 'practice');
-  document.querySelectorAll('.nav-btn').forEach((btn) => btn.classList.toggle('active', btn.dataset.view === view));
   document.querySelectorAll('.view').forEach((el) => el.classList.remove('active'));
   const viewEl = $('view-' + view);
   if (view === 'onboarding') void viewEl.offsetWidth;
   viewEl.classList.add('active');
-  updateBadge();
   if (view === 'practice') renderChallenge();
 }
 
-document.querySelectorAll('.nav-btn').forEach((btn) => {
-  btn.onclick = () => setView(btn.dataset.view);
-});
 $('goto-practice').onclick = () => { pracIdx = 0; pracPhase = 'demo'; setView('practice'); };
 $('goto-gestures').onclick = () => setView('gestures');
 $('gallery-practice').onclick = () => { pracIdx = 0; pracPhase = 'demo'; setView('practice'); };
 
 // ---------- onboarding ----------
-$('open-welcome').onclick = () => setView('onboarding');
 $('onboard-start').onclick = () => {
   try { localStorage.setItem(ONBOARD_KEY, '1'); } catch { }
   pracIdx = 0;
@@ -444,7 +425,6 @@ function updatePracticeHovers() {
     $('sim-rclick-zone'),
     $('prac-next'),
     $('prac-prev'),
-    ...document.querySelectorAll('.nav-btn'),
   ].filter(Boolean);
   for (const el of candidates) {
     const h = isCursorAt(el);
@@ -488,7 +468,6 @@ function handlePracticeEvent(ev) {
       $('prac-next'),
       $('prac-prev'),
       ...document.querySelectorAll('.step-dot'),
-      ...document.querySelectorAll('.nav-btn'),
     ].filter(Boolean);
     for (const el of clickables) {
       if (isCursorAt(el)) {
@@ -565,6 +544,7 @@ $('prac-next').onclick = () => {
     setView('live');
   }
 };
+$('gestures-back').onclick = () => setView('live');
 
 // ---------- engine wiring ----------
 function makeEngine() {
@@ -619,7 +599,6 @@ async function start() {
   } catch (e) {
     return msg('Hand model failed to load: ' + e.message + '. Run "npm run model" to download models/hand_landmarker.task.', true);
   }
-  updateBadge();
   if (nutOk) msg('Ready. Open palm steers cursor, fist pauses, pinch clicks, V/Rock scrolls, thumb poses adjust volume & brightness.');
   loop();
 }

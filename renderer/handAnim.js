@@ -132,7 +132,7 @@ function sampleClipAt(gestureId, timeMs) {
     const i0 = Math.floor(f) % seq.count;
     const i1 = (i0 + 1) % seq.count;
     const frac = f - Math.floor(f);
-    return { seq0: seq, i0, seq1: seq, i1, frac };
+    return { gestureId, seq0: seq, i0, seq1: seq, i1, frac, framePos: f };
   }
 
   const seqA = getSequence(g.clips[0]);
@@ -146,7 +146,57 @@ function sampleClipAt(gestureId, timeMs) {
   const i0 = Math.min(active.count - 1, Math.floor(f));
   const i1 = Math.min(active.count - 1, i0 + 1);
   const frac = f - Math.floor(f);
-  return { seq0: active, i0, seq1: active, i1, frac };
+  return { gestureId, seq0: active, i0, seq1: active, i1, frac, framePos: f };
+}
+
+// Measured palm centroids in cursor/000..118.jpg (sampled every 5 frames)
+const CURSOR_TRACK = [
+  [0, 0.5091, 0.5717], [5, 0.5108, 0.5726], [10, 0.5084, 0.5733], [15, 0.5041, 0.5721],
+  [20, 0.4759, 0.5691], [25, 0.4529, 0.5758], [30, 0.4659, 0.5724], [35, 0.4888, 0.5695],
+  [40, 0.4895, 0.5704], [45, 0.4943, 0.5729], [50, 0.5048, 0.5702], [55, 0.5098, 0.5682],
+  [60, 0.5070, 0.5563], [65, 0.5082, 0.5485], [70, 0.5080, 0.5509], [75, 0.5070, 0.5648],
+  [80, 0.5067, 0.6097], [85, 0.5085, 0.6571], [90, 0.5083, 0.6699], [95, 0.5082, 0.6229],
+  [100, 0.5067, 0.5731], [105, 0.5095, 0.5696], [110, 0.5068, 0.5698], [115, 0.5039, 0.5689],
+  [118, 0.5091, 0.5717],
+];
+
+function sampleCursorPos(framePos) {
+  for (let i = 0; i < CURSOR_TRACK.length - 1; i++) {
+    const a = CURSOR_TRACK[i], b = CURSOR_TRACK[i + 1];
+    if (framePos <= b[0] || i === CURSOR_TRACK.length - 2) {
+      const t = Math.max(0, Math.min(1, (framePos - a[0]) / Math.max(1, b[0] - a[0])));
+      const s = t * t * (3 - 2 * t);
+      return [a[1] + (b[1] - a[1]) * s, a[2] + (b[2] - a[2]) * s];
+    }
+  }
+  return [0.509, 0.571];
+}
+
+function updateMoveCursorOverlay(canvas, sample, sx, sy) {
+  const wrap = canvas.parentElement;
+  if (!wrap) return;
+  let el = wrap.querySelector(':scope > .anim-cursor');
+  if (sample.gestureId !== 'move') {
+    if (el) el.style.display = 'none';
+    return;
+  }
+  if (!el) {
+    el = document.createElement('div');
+    el.className = 'anim-cursor';
+    el.innerHTML = `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5.5 3.2L19 14.4l-6.4.8 3.1 6.2-2.2 1.1-3.1-6.2-4.9 4.2V3.2z" fill="#ffffff" stroke="#0b0c0f" stroke-width="1.6" stroke-linejoin="round"/></svg>`;
+    wrap.appendChild(el);
+  }
+  const [hx, hy] = sampleCursorPos(sample.framePos || 0);
+  const dx = hx - 0.509;
+  const dy = hy - 0.570;
+  // Amplified smooth screen cursor travel locked 1:1 to the hand's left/up/down motion
+  const ix = 0.69 + dx * 4.5;
+  const iy = 0.34 + (dy < 0 ? dy * 6.5 : dy * 2.2);
+  const px = 50 + ((ix - 0.5) / sx) * 100;
+  const py = 50 + ((iy - 0.5) / sy) * 100;
+  el.style.display = 'block';
+  el.style.left = px.toFixed(2) + '%';
+  el.style.top = py.toFixed(2) + '%';
 }
 
 function nearestLoaded(seq, idx) {
@@ -190,13 +240,22 @@ const FS_SRC = `
     float minC = min(c.r, min(c.g, c.b));
     float sat = maxC - minC;
     float luma = dot(c.rgb, vec3(0.299, 0.587, 0.114));
+    float warm = max(0.0, c.r - c.b);
 
-    float mask = smoothstep(0.165, 0.255, luma + sat * 1.75);
-    float edgeFade = smoothstep(0.0, 0.06, uv.x) * smoothstep(1.0, 0.94, uv.x)
-                   * smoothstep(0.0, 0.05, uv.y);
+    // Key out cool neutral slate studio background completely (zero grey/blue halo)
+    float fgScore = warm * 3.2 + sat * 1.6 + max(0.0, luma - 0.22) * 2.4;
+    float mask = smoothstep(0.14, 0.30, fgScore);
+
+    // Gently feather left/right frame edges and bottom wrist cut (uv.y = 1.0 is bottom)
+    float edgeFade = smoothstep(0.0, 0.04, uv.x) * smoothstep(1.0, 0.96, uv.x)
+                   * smoothstep(1.0, 0.92, uv.y);
     float alpha = clamp(mask * edgeFade, 0.0, 1.0);
-    vec3 rgb = mix(c.rgb * 0.85, c.rgb, alpha);
-    gl_FragColor = vec4(rgb * alpha, alpha);
+
+    // De-spill slate background on anti-aliased skin edges for crisp cutout
+    vec3 bgCol = vec3(0.15, 0.17, 0.173);
+    vec3 deSpill = clamp((c.rgb - bgCol * (1.0 - alpha)) / max(alpha, 0.25), 0.0, 1.0);
+    vec3 fg = mix(c.rgb, deSpill, 1.0 - alpha);
+    gl_FragColor = vec4(fg * alpha, alpha);
   }
 `;
 
@@ -299,12 +358,14 @@ function drawSequenceToCanvas(canvas, sample) {
     gl.uniform2f(uScale, sx, sy);
     gl.uniform1f(uFrac, sample.frac);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    updateMoveCursorOverlay(canvas, sample, sx, sy);
   } else {
     const ctx = canvas.getContext('2d');
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     const scale = Math.min(canvas.width / f0.img.naturalWidth, canvas.height / f0.img.naturalHeight);
     const dw = f0.img.naturalWidth * scale, dh = f0.img.naturalHeight * scale;
     ctx.drawImage(f0.img, (canvas.width - dw) / 2, (canvas.height - dh) / 2, dw, dh);
+    updateMoveCursorOverlay(canvas, sample, 1.0, 1.0);
   }
 }
 

@@ -10,24 +10,13 @@
 
 <body>
   <div class="app-shell">
-    <!-- Top Header (hidden on Onboarding screen) -->
+    <!-- Top Header (hidden on Onboarding & Practice) -->
     <header class="topbar" id="topbar">
       <div class="brand">
         <div class="brand-mark" aria-hidden="true">
           <img src="/renderer/assets/icon.png" alt="" width="24" height="24" style="display:block;border-radius:6px;">
         </div>
         <h1>Air Control</h1>
-      </div>
-
-      <nav class="nav-pills" aria-label="Views">
-        <button class="nav-btn active" data-view="live">Live</button>
-        <button class="nav-btn" data-view="practice">Practice</button>
-        <button class="nav-btn" data-view="gestures">Gestures</button>
-      </nav>
-
-      <div class="top-actions">
-        <button id="open-welcome" class="icon-btn" title="About Air Control">?</button>
-        <span id="state" class="badge">Starting</span>
       </div>
     </header>
 
@@ -45,29 +34,45 @@
 
         <ul class="onboard-points" aria-label="Highlights">
           <li class="onboard-point anim-step anim-s4">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M12 4v16"/><path d="m8 8 4-4 4 4"/><path d="m8 16 4 4 4-4"/>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+              stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 4v16" />
+              <path d="m8 8 4-4 4 4" />
+              <path d="m8 16 4 4 4-4" />
             </svg>
             <span>Easy reel skipping in mid-air, hands-free</span>
           </li>
 
           <li class="onboard-point anim-step anim-s5">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+              stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="4" />
+              <path d="M12 2v2" />
+              <path d="M12 20v2" />
+              <path d="m4.93 4.93 1.41 1.41" />
+              <path d="m17.66 17.66 1.41 1.41" />
+              <path d="M2 12h2" />
+              <path d="M20 12h2" />
+              <path d="m6.34 17.66-1.41 1.41" />
+              <path d="m19.07 4.93-1.41 1.41" />
             </svg>
             <span>Instant brightness &amp; volume adjusting</span>
           </li>
 
           <li class="onboard-point anim-step anim-s6">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <rect x="6" y="3" width="12" height="18" rx="6"/><path d="M12 3v7"/><path d="M6 10h12"/>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+              stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="6" y="3" width="12" height="18" rx="6" />
+              <path d="M12 3v7" />
+              <path d="M6 10h12" />
             </svg>
             <span>Left &amp; right mouse click</span>
           </li>
 
           <li class="onboard-point anim-step anim-s7">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M5 3l14 9-7 1.8-3.2 6.2L5 3z"/>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+              stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M5 3l14 9-7 1.8-3.2 6.2L5 3z" />
             </svg>
             <span>Control cursor</span>
           </li>
@@ -111,10 +116,14 @@
       <details class="glass-details">
         <summary>Preferences &amp; Diagnostics</summary>
         <div class="settings-grid">
-          <label>Reach <input id="sensitivity" type="range" min="0.6" max="2" step="0.05" value="1"><output></output></label>
-          <label>Smoothing <input id="smooth" type="range" min="0.3" max="3" step="0.1" value="1.2"><output></output></label>
-          <label>Click tightness <input id="pinch" type="range" min="0.10" max="0.32" step="0.01" value="0.22"><output></output></label>
-          <label>Reel hold (ms) <input id="dist" type="range" min="120" max="600" step="20" value="220"><output></output></label>
+          <label>Reach <input id="sensitivity" type="range" min="0.6" max="2" step="0.05"
+              value="1"><output></output></label>
+          <label>Smoothing <input id="smooth" type="range" min="0.3" max="3" step="0.1"
+              value="1.2"><output></output></label>
+          <label>Click tightness <input id="pinch" type="range" min="0.10" max="0.32" step="0.01"
+              value="0.22"><output></output></label>
+          <label>Reel hold (ms) <input id="dist" type="range" min="120" max="600" step="20"
+              value="220"><output></output></label>
           <label>Reel method
             <select id="reelMode">
               <option value="keys">Auto · Arrow keys in reels</option>
@@ -184,7 +193,10 @@
     <section id="view-gestures" class="view">
       <div class="section-head">
         <span class="section-title">All Gestures</span>
-        <button class="link-btn" id="gallery-practice">Open Simulator</button>
+        <div style="display:flex;gap:12px;">
+          <button class="link-btn" id="gallery-practice">Open Simulator</button>
+          <button class="link-btn" id="gestures-back">Back</button>
+        </div>
       </div>
       <div id="gallery-grid" class="gallery-grid"></div>
     </section>
@@ -205,7 +217,9 @@
       </div>
       <div class="spotlight-stage"><canvas id="spot-canvas" data-hand-gesture="move"></canvas></div>
       <p id="spot-detail" style="margin:0;font-size:13px;color:var(--text);line-height:1.45;"></p>
-      <p id="spot-tip" style="margin:0;font-size:12px;color:var(--text-sec);background:var(--bg);padding:9px 11px;border-radius:10px;border:1px solid var(--line);"></p>
+      <p id="spot-tip"
+        style="margin:0;font-size:12px;color:var(--text-sec);background:var(--bg);padding:9px 11px;border-radius:10px;border:1px solid var(--line);">
+      </p>
       <div style="display:flex;justify-content:flex-end;gap:8px;">
         <button id="spot-practice" class="btn primary">Practice This Gesture</button>
       </div>
