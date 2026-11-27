@@ -1,5 +1,5 @@
 import { GestureEngine, DEFAULTS } from './gestures.mjs';
-import { GESTURES, GESTURE_BY_ID, startHandAnimationLoop } from './handAnim.js';
+import { GESTURES, GESTURE_BY_ID, startHandAnimationLoop, preloadClip } from './handAnim.js';
 
 const $ = (id) => document.getElementById(id);
 const video = $('video'), canvas = $('overlay'), ctx = canvas.getContext('2d');
@@ -257,6 +257,7 @@ function scheduleAdvance() {
       renderChallenge();
     } else {
       setView('live');
+      ensureTracker();
     }
   }, 1150);
 }
@@ -293,6 +294,8 @@ function spawnTargetBurst(xPct, yPct) {
 function renderChallenge() {
   const ch = CHALLENGES[pracIdx];
   const g = GESTURE_BY_ID[ch.gestureId];
+  preloadClip(g.id);
+  if (CHALLENGES[pracIdx + 1]) preloadClip(CHALLENGES[pracIdx + 1].gestureId);
   $('practice-step-label').textContent = `${pracIdx + 1} of ${CHALLENGES.length}`;
   $('coach-canvas').dataset.handGesture = g.id;
   $('coach-badge').textContent = ch.badge;
@@ -421,6 +424,7 @@ function updatePracticeHovers() {
   const candidates = [
     $('prac-try-btn'),
     $('prac-watch-btn'),
+    $('prac-skip-btn'),
     $('sim-tap-btn'),
     $('sim-rclick-zone'),
     $('prac-next'),
@@ -464,6 +468,7 @@ function handlePracticeEvent(ev) {
     const clickables = [
       $('prac-try-btn'),
       $('prac-watch-btn'),
+      $('prac-skip-btn'),
       $('sim-tap-btn'),
       $('prac-next'),
       $('prac-prev'),
@@ -525,10 +530,17 @@ window.addEventListener('mousemove', (e) => {
 
 $('prac-try-btn').onclick = () => {
   setPracticePhase('try');
+  ensureTracker();
 };
 $('prac-watch-btn').onclick = () => {
   clearAutoAdvance();
   setPracticePhase('demo');
+};
+$('prac-skip-btn').onclick = () => {
+  try { localStorage.setItem(ONBOARD_KEY, '1'); } catch { }
+  clearAutoAdvance();
+  setView('live');
+  ensureTracker();
 };
 $('prac-prev').onclick = () => {
   clearAutoAdvance();
@@ -542,6 +554,7 @@ $('prac-next').onclick = () => {
     renderChallenge();
   } else {
     setView('live');
+    ensureTracker();
   }
 };
 $('gestures-back').onclick = () => setView('live');
@@ -567,40 +580,50 @@ bridge.onInit((d) => {
 });
 
 // ---------- camera + model ----------
+let trackerPromise = null;
+function ensureTracker() {
+  if (trackerPromise) return trackerPromise;
+  trackerPromise = (async () => {
+    if (!engine) makeEngine();
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480, frameRate: { ideal: 60, min: 30 } }, audio: false });
+      video.srcObject = stream; await video.play();
+    } catch (e) { return msg('Camera unavailable: ' + e.message, true); }
+
+    try {
+      const vision = await import('/node_modules/@mediapipe/tasks-vision/vision_bundle.mjs');
+      const fileset = await vision.FilesetResolver.forVisionTasks('/node_modules/@mediapipe/tasks-vision/wasm');
+      const make = (delegate) => vision.HandLandmarker.createFromOptions(fileset, {
+        baseOptions: { modelAssetPath: '/models/hand_landmarker.task', delegate },
+        runningMode: 'VIDEO', numHands: 1,
+        minHandDetectionConfidence: 0.6, minHandPresenceConfidence: 0.6, minTrackingConfidence: 0.6,
+      });
+      try { landmarker = await make('GPU'); } catch { landmarker = await make('CPU'); }
+      window.DrawingUtils = vision.DrawingUtils; window.HandLandmarkerClass = vision.HandLandmarker;
+    } catch (e) {
+      return msg('Hand model failed to load: ' + e.message + '. Run "npm run model" to download models/hand_landmarker.task.', true);
+    }
+    if (nutOk) msg('Ready. Open palm steers cursor, fist pauses, pinch clicks, V/Rock scrolls, thumb poses adjust volume & brightness.');
+    loop();
+  })();
+  return trackerPromise;
+}
+
 async function start() {
   buildGestureGallery();
   let onboarded = false;
   try { onboarded = !!localStorage.getItem(ONBOARD_KEY); } catch { }
   setView(onboarded ? 'live' : 'onboarding');
 
-  // Let the onboarding entrance animation finish at a locked frame rate before
-  // initializing WebGL frame loops, webcam stream, and MediaPipe WASM.
+  // Pre-decode Move animation frames cleanly after onboarding reveal finishes so Demo 1 starts at locked 60fps
   if (!onboarded) {
-    await new Promise((r) => setTimeout(r, 950));
+    await new Promise((r) => setTimeout(r, 750));
+    await preloadClip('move');
+    startHandAnimationLoop();
+  } else {
+    startHandAnimationLoop();
+    ensureTracker();
   }
-  startHandAnimationLoop();
-
-  if (!engine) makeEngine();
-  try {
-    const stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480, frameRate: { ideal: 60, min: 30 } }, audio: false });
-    video.srcObject = stream; await video.play();
-  } catch (e) { return msg('Camera unavailable: ' + e.message, true); }
-
-  try {
-    const vision = await import('/node_modules/@mediapipe/tasks-vision/vision_bundle.mjs');
-    const fileset = await vision.FilesetResolver.forVisionTasks('/node_modules/@mediapipe/tasks-vision/wasm');
-    const make = (delegate) => vision.HandLandmarker.createFromOptions(fileset, {
-      baseOptions: { modelAssetPath: '/models/hand_landmarker.task', delegate },
-      runningMode: 'VIDEO', numHands: 1,
-      minHandDetectionConfidence: 0.6, minHandPresenceConfidence: 0.6, minTrackingConfidence: 0.6,
-    });
-    try { landmarker = await make('GPU'); } catch { landmarker = await make('CPU'); }
-    window.DrawingUtils = vision.DrawingUtils; window.HandLandmarkerClass = vision.HandLandmarker;
-  } catch (e) {
-    return msg('Hand model failed to load: ' + e.message + '. Run "npm run model" to download models/hand_landmarker.task.', true);
-  }
-  if (nutOk) msg('Ready. Open palm steers cursor, fist pauses, pinch clicks, V/Rock scrolls, thumb poses adjust volume & brightness.');
-  loop();
 }
 
 const MODE_LABEL = { 'no hand': 'No hand', point: 'Moving', pinch: 'Aiming', hold: 'Left Down', drag: 'Dragging', rhold: 'Right Click', scroll: 'Scrolling', reel: 'Reels', reelDone: 'Reel Done', clutch: 'Paused (Fist)', knob: 'Knob' };

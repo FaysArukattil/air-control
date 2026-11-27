@@ -94,11 +94,11 @@ function getSequence(clipId) {
   const seq = { id: clipId, count, dur, frames, loaded: 0, loading: false };
   sequences.set(clipId, seq);
 
-  // Stagger image decoding cleanly (max 6 concurrent fetches) so UI stays 100% responsive
+  // Decode frames ahead cleanly (max 12 concurrent) with img.decode() so playback never stutters
   seq.loading = true;
   let nextIdx = 0;
   let active = 0;
-  const maxConc = 6;
+  const maxConc = 12;
   const pump = () => {
     while (active < maxConc && nextIdx < count) {
       const idx = nextIdx++;
@@ -106,7 +106,8 @@ function getSequence(clipId) {
       const img = new Image();
       img.decoding = 'async';
       const done = () => { active--; pump(); };
-      img.onload = () => {
+      img.onload = async () => {
+        try { if (img.decode) await img.decode(); } catch { }
         frames[idx] = img;
         seq.loaded++;
         done();
@@ -117,6 +118,13 @@ function getSequence(clipId) {
   };
   pump();
   return seq;
+}
+
+export async function preloadClip(gestureId) {
+  await ensureManifest();
+  const g = GESTURE_BY_ID[gestureId];
+  if (!g) return;
+  for (const cid of g.clips) getSequence(cid);
 }
 
 function sampleClipAt(gestureId, timeMs) {
@@ -149,15 +157,16 @@ function sampleClipAt(gestureId, timeMs) {
   return { gestureId, seq0: active, i0, seq1: active, i1, frac, framePos: f };
 }
 
-// Measured palm centroids in cursor/000..118.jpg (sampled every 5 frames)
+// Measured palm centroids in 60fps cursor/000..179.jpg
 const CURSOR_TRACK = [
-  [0, 0.5091, 0.5717], [5, 0.5108, 0.5726], [10, 0.5084, 0.5733], [15, 0.5041, 0.5721],
-  [20, 0.4759, 0.5691], [25, 0.4529, 0.5758], [30, 0.4659, 0.5724], [35, 0.4888, 0.5695],
-  [40, 0.4895, 0.5704], [45, 0.4943, 0.5729], [50, 0.5048, 0.5702], [55, 0.5098, 0.5682],
-  [60, 0.5070, 0.5563], [65, 0.5082, 0.5485], [70, 0.5080, 0.5509], [75, 0.5070, 0.5648],
-  [80, 0.5067, 0.6097], [85, 0.5085, 0.6571], [90, 0.5083, 0.6699], [95, 0.5082, 0.6229],
-  [100, 0.5067, 0.5731], [105, 0.5095, 0.5696], [110, 0.5068, 0.5698], [115, 0.5039, 0.5689],
-  [118, 0.5091, 0.5717],
+  [0, 0.5084, 0.5732], [6, 0.5082, 0.5708], [12, 0.4996, 0.5720], [18, 0.4764, 0.5682],
+  [24, 0.4588, 0.5708], [30, 0.4524, 0.5733], [36, 0.4649, 0.5687], [42, 0.4824, 0.5705],
+  [48, 0.4892, 0.5692], [54, 0.4892, 0.5692], [60, 0.4924, 0.5710], [66, 0.4956, 0.5712],
+  [72, 0.5036, 0.5691], [78, 0.5084, 0.5703], [84, 0.5102, 0.5656], [90, 0.5076, 0.5577],
+  [96, 0.5085, 0.5481], [102, 0.5074, 0.5477], [108, 0.5080, 0.5494], [114, 0.5066, 0.5524],
+  [120, 0.5066, 0.5687], [126, 0.5065, 0.5993], [132, 0.5079, 0.6346], [138, 0.5082, 0.6592],
+  [144, 0.5080, 0.6702], [150, 0.5079, 0.6508], [156, 0.5087, 0.6171], [162, 0.5068, 0.5812],
+  [168, 0.5073, 0.5690], [174, 0.5090, 0.5691], [179, 0.5069, 0.5695],
 ];
 
 function sampleCursorPos(framePos) {
@@ -183,17 +192,18 @@ function updateMoveCursorOverlay(canvas, sample, sx, sy) {
   if (!el) {
     el = document.createElement('div');
     el.className = 'anim-cursor';
-    el.innerHTML = `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5.5 3.2L19 14.4l-6.4.8 3.1 6.2-2.2 1.1-3.1-6.2-4.9 4.2V3.2z" fill="#ffffff" stroke="#0b0c0f" stroke-width="1.6" stroke-linejoin="round"/></svg>`;
+    el.innerHTML = `<svg width="26" height="26" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5.2 2.6L18.4 13.8l-5.7.8 2.9 5.9-2.2 1.1-2.9-5.9-5.3 4.3V2.6z" fill="#111216" stroke="#ffffff" stroke-width="1.55" stroke-linejoin="round"/></svg>`;
     wrap.appendChild(el);
   }
   const [hx, hy] = sampleCursorPos(sample.framePos || 0);
   const dx = hx - 0.509;
   const dy = hy - 0.570;
-  // Amplified smooth screen cursor travel locked 1:1 to the hand's left/up/down motion
+  // Smooth macOS cursor motion synced 1:1 with the open palm's left/up/down sweep
   const ix = 0.69 + dx * 4.5;
   const iy = 0.34 + (dy < 0 ? dy * 6.5 : dy * 2.2);
   const px = 50 + ((ix - 0.5) / sx) * 100;
-  const py = 50 + ((iy - 0.5) / sy) * 100;
+  // Bottom-aligned when container is taller than 16:10 (sy > 1.0)
+  const py = sy > 1.0 ? (100 + ((iy - 1.0) / sy) * 100) : (50 + ((iy - 0.5) / sy) * 100);
   el.style.display = 'block';
   el.style.left = px.toFixed(2) + '%';
   el.style.top = py.toFixed(2) + '%';
@@ -226,8 +236,9 @@ const FS_SRC = `
   uniform sampler2D uTex1;
   uniform float uFrac;
   uniform vec2 uScale;
+  uniform vec2 uAnchor;
   void main() {
-    vec2 uv = (vUv - 0.5) * uScale + 0.5;
+    vec2 uv = (vUv - uAnchor) * uScale + uAnchor;
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
       gl_FragColor = vec4(0.0);
       return;
@@ -307,6 +318,7 @@ function initWebGL(canvas) {
     gl, tex0, tex1,
     uFrac: gl.getUniformLocation(prog, 'uFrac'),
     uScale: gl.getUniformLocation(prog, 'uScale'),
+    uAnchor: gl.getUniformLocation(prog, 'uAnchor'),
     key0: '', key1: '',
   };
   glContexts.set(canvas, ctxObj);
@@ -333,7 +345,7 @@ function drawSequenceToCanvas(canvas, sample) {
   if (glCtx === undefined) glCtx = initWebGL(canvas);
 
   if (glCtx) {
-    const { gl, tex0, tex1, uFrac, uScale } = glCtx;
+    const { gl, tex0, tex1, uFrac, uScale, uAnchor } = glCtx;
     gl.viewport(0, 0, canvas.width, canvas.height);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
@@ -356,6 +368,7 @@ function drawSequenceToCanvas(canvas, sample) {
     const sx = cAsp > iAsp ? cAsp / iAsp : 1.0;
     const sy = cAsp < iAsp ? iAsp / cAsp : 1.0;
     gl.uniform2f(uScale, sx, sy);
+    gl.uniform2f(uAnchor, 0.5, sy > 1.0 ? 1.0 : 0.5);
     gl.uniform1f(uFrac, sample.frac);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     updateMoveCursorOverlay(canvas, sample, sx, sy);

@@ -147,7 +147,10 @@
       <div class="prac-bar">
         <span class="prac-step-pill" id="practice-step-label">1 of 6</span>
         <div id="step-dots" class="step-dots"></div>
-        <button id="prac-watch-btn" class="prac-mini-btn" type="button">Watch Demo</button>
+        <div class="prac-bar-right">
+          <button id="prac-watch-btn" class="prac-mini-btn" type="button">Watch Demo</button>
+          <button id="prac-skip-btn" class="prac-mini-btn prac-skip-btn" type="button">Skip</button>
+        </div>
       </div>
 
       <!-- PHASE 1: FRONT & CENTER HAND ANIMATION SHOWCASE -->
@@ -175,7 +178,7 @@
           <div class="arena-stage" id="arena-stage"></div>
           <div class="arena-pip">
             <canvas id="pip-canvas"></canvas>
-            <span class="arena-pip-mode" id="pip-mode">No hand</span>
+            <span class="arena-pip-mode" id="pip-mode">Starting camera…</span>
           </div>
         </div>
 
@@ -202,8 +205,12 @@
     </section>
   </div>
 
-  <!-- Full-viewport Virtual Spatial Cursor (Practice Simulation) -->
-  <div class="v-cursor" id="v-cursor"></div>
+  <!-- Full-viewport macOS Pointer Cursor (Practice Simulation) -->
+  <div class="v-cursor" id="v-cursor" aria-hidden="true">
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+      <path d="M5.2 2.6L18.4 13.8l-5.7.8 2.9 5.9-2.2 1.1-2.9-5.9-5.3 4.3V2.6z" fill="#111216" stroke="#ffffff" stroke-width="1.55" stroke-linejoin="round"/>
+    </svg>
+  </div>
 
   <!-- ANIMATION SPOTLIGHT MODAL -->
   <div id="spotlight-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="spot-title">
