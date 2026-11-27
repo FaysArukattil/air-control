@@ -4,9 +4,9 @@
 //   MOVE      the PALM (wrist + 4 knuckles).
 //   CLUTCH    make a FIST (thumb tucked) = "lift the mouse".
 //   LEFT      thumb + INDEX pinch  -> mouse DOWN, release -> UP
-//   RIGHT     thumb + MIDDLE pinch, quick tap -> right click
-//   SCROLL    thumb + PINKY pinch, hold, move hand up/down -> scroll
+//   RIGHT     thumb + PINKY pinch, quick tap -> right click
 //   REELS     V sign held = next; rock sign held = previous. One step in reels, keeps scrolling in normal pages (decided in main.js).
+//   (Thumb + middle / ring pinch does nothing on purpose; it is also blocked from becoming a left click.)
 //   VOLUME    FIST with thumb out, thumb up = louder, thumb down = quieter.
 //   BRIGHT    SHAKA (thumb + pinky out), thumb up = brighter, thumb down = dimmer.
 //
@@ -36,7 +36,6 @@ export const DEFAULTS = {
   releaseConfirmFrames: 2,
   dragStartPx: 35,
   rightClickMaxMs: 900,
-  scrollStepPx: 30,
   // reels
   reelExtend: 1.45,
   reelExtendStay: 1.10,
@@ -121,12 +120,11 @@ export class GestureEngine {
     this.cf = null;
     this.cursor = null;
     this.off = { x: 0, y: 0 };
-    this.kind = null;                // active pinch: 'left' | 'right' | 'scroll' | null
+    this.kind = null;                // active pinch: 'left' | 'right' | null
     this.pinched = false;
     this.dragging = false;
     this.pressPos = null;
     this.pressT = 0;
-    this.scrollRef = 0;
     this.reelKind = null;
     this.reelSince = 0;
     this.reelLastSeen = 0;
@@ -204,7 +202,7 @@ export class GestureEngine {
     const lm = hands[0];
     const d = (i, j) => dist(lm[i], lm[j], aspect);
     const hs = Math.max(d(0, 9), 1e-4);                 // palm length
-    const dI = d(4, 8) / hs, dM = d(4, 12) / hs, dP = d(4, 20) / hs;
+    const dI = d(4, 8) / hs, dM = d(4, 12) / hs, dR = d(4, 16) / hs, dP = d(4, 20) / hs;
     const ratios = FINGERS.map(([tip, mcp]) => d(0, tip) / Math.max(d(0, mcp), 1e-4));
     const curledAll = ratios.every((r) => r < o.fistEnter);
 
@@ -302,11 +300,11 @@ export class GestureEngine {
       this.freezeUntil = t + o.freezeMs;
     }
 
-    // ---- pinch: left / right / scroll ----
+    // ---- pinch: left (thumb+index) / right (thumb+pinky) ----
     const closeThr = o.pinchClose;
     const openThr = Math.max(o.pinchOpen, closeThr * 1.6);
     const freezeThr = Math.min(Math.max(o.pinchFreeze, closeThr * 1.3), openThr * 0.95);
-    const distOf = { left: dI, right: dM, scroll: dP };
+    const distOf = { left: dI, right: dP };
 
     if (this.pinched) {
       this.openFrames = distOf[this.kind] > openThr ? this.openFrames + 1 : 0;
@@ -319,10 +317,11 @@ export class GestureEngine {
         else if (kind === 'right' && t - this.pressT <= o.rightClickMaxMs) this.emit({ type: 'rclick' });
       }
     } else {
-      let kind = 'left', best = dI;                       // index wins unless another clearly beats it
-      if (dM + o.pinchMargin < best) { kind = 'right'; best = dM; }
-      if (dP + o.pinchMargin < best) { kind = 'scroll'; best = dP; }
-      const blocked = this.fist || curledAll || reelPose || !!rawKind || thumbPose;
+      let kind = 'left', best = dI;                       // index wins unless the pinky clearly beats it
+      if (dP + o.pinchMargin < best) { kind = 'right'; best = dP; }
+      // thumb resting on the middle / ring finger is not a click (it must not fall through to left click)
+      const otherWins = kind === 'left' && (dM + o.pinchMargin < dI || dR + o.pinchMargin < dI);
+      const blocked = this.fist || curledAll || reelPose || !!rawKind || thumbPose || otherWins;
       if (!blocked && best < closeThr) {
         this.pinchFrames = kind === this.candKind ? this.pinchFrames + 1 : 1;
         this.candKind = kind;
@@ -332,7 +331,6 @@ export class GestureEngine {
         this.pinched = true; this.kind = kind; this.dragging = false; this.openFrames = 0;
         this.pressPos = { x: this.pos.x, y: this.pos.y };
         this.pressT = t;
-        this.scrollRef = this.pos.y;
         if (!this.cf) this._follow(this.pos);
         if (kind === 'left') this.emit({ type: 'down' });
       }
@@ -345,17 +343,8 @@ export class GestureEngine {
       this._rebase();
     }
 
-    // scroll: hand travel -> wheel notches (cursor stays put)
-    if (this.kind === 'scroll') {
-      const steps = Math.trunc((this.pos.y - this.scrollRef) / o.scrollStepPx);
-      if (steps !== 0) {
-        this.scrollRef += steps * o.scrollStepPx;
-        this.emit({ type: 'scroll', amount: steps });     // + = down, - = up
-      }
-    }
-
     // ---- move ----
-    const approaching = Math.min(dI, dM) < freezeThr;
+    const approaching = Math.min(dI, dP) < freezeThr;
     const reelFreeze = reelPose && t - this.reelSince >= o.reelFreezeMs;
     if (reelFreeze) this.freezeUntil = t + o.freezeMs;
     const frozen = this.fist || thumbPose || reelFreeze || (!this.dragging && (this.pinched || approaching || t < this.freezeUntil));
@@ -368,8 +357,7 @@ export class GestureEngine {
           : this.dragging ? 'drag'
             : this.kind === 'left' ? 'hold'
               : this.kind === 'right' ? 'rhold'
-                : this.kind === 'scroll' ? 'scroll'
-                  : frozen ? 'pinch' : 'point';
+                : frozen ? 'pinch' : 'point';
     return this._info(mode, {
       present: true, pinchD: dI, anchor: 'palm', anchorPt, knob: { target: this.tpTarget, dir: this.tpDir },
       reel: { pose: reelPose, kind: this.reelKind, state: this.reelFired ? 'done' : 'holding', progress: +reelProgress.toFixed(2) }

@@ -1,5 +1,5 @@
 // Run: node test/gestures.test.mjs
-// Tests: palm tracking, fist clutch, thumb+index click/drag, thumb+middle right click, thumb+pinky scroll.
+// Tests: palm tracking, fist clutch, thumb+index click/drag, thumb+pinky right click, middle/ring pinch ignored.
 import { GestureEngine } from '../renderer/gestures.mjs';
 
 // pinch (thumb <-> INDEX tip): false (open), 'near' (~0.25 palm lengths), true (touching, ~0.11)
@@ -240,39 +240,33 @@ const types = (ev) => ev.filter(e => e.type !== 'move').map(e => e.type).join(',
   ok(types(r.events) === '' && count(r.events, 'move') > 0, 'hand lost and reacquired cleanly');
 }
 
-// 17. Right click: thumb + middle tap
-{
-  const r = run();
-  r.wait(400, hand(C));
-  const n = count(r.events, 'move');
-  r.wait(150, hand({ ...C, pinch: 'middle' }));
-  ok(types(r.events) === '', 'thumb+middle does not press the left button');
-  r.wait(150, hand(C));
-  ok(types(r.events) === 'rclick' && count(r.events, 'move') === n, 'thumb+middle tap => one right click, pointer still');
-}
-
-// 17b. Long thumb+middle hold cancels (no right click)
-{
-  const r = run();
-  r.wait(300, hand(C));
-  r.wait(1500, hand({ ...C, pinch: 'middle' }));
-  r.wait(150, hand(C));
-  ok(types(r.events) === '', 'long thumb+middle hold does not right click');
-}
-
-// 18. Scroll: thumb + pinky hold, move hand down
+// 17. Right click: thumb + pinky tap
 {
   const r = run();
   r.wait(400, hand(C));
   const n = count(r.events, 'move');
   r.wait(150, hand({ ...C, pinch: 'pinky' }));
-  for (let k = 1; k <= 30; k++) r.step(hand({ ...C, cy: C.cy + k * 0.004, pinch: 'pinky' }));
-  const down = r.events.filter(e => e.type === 'scroll').reduce((s, e) => s + e.amount, 0);
-  ok(down > 5, `hand down while pinky-pinch scrolls down (${down} notches)`);
-  for (let k = 30; k >= 0; k--) r.step(hand({ ...C, cy: C.cy + k * 0.004, pinch: 'pinky' }));
-  const total = r.events.filter(e => e.type === 'scroll').reduce((s, e) => s + e.amount, 0);
-  ok(total < down, 'moving back up scrolls back up');
-  ok(count(r.events, 'move') === n && count(r.events, 'down') === 0, 'scroll does not move the cursor or press');
+  ok(types(r.events) === '', 'thumb+pinky does not press the left button');
+  r.wait(150, hand(C));
+  ok(types(r.events) === 'rclick' && count(r.events, 'move') === n, 'thumb+pinky tap => one right click, pointer still');
+}
+
+// 17b. Long thumb+pinky hold cancels (no right click)
+{
+  const r = run();
+  r.wait(300, hand(C));
+  r.wait(1500, hand({ ...C, pinch: 'pinky' }));
+  r.wait(150, hand(C));
+  ok(types(r.events) === '', 'long thumb+pinky hold does not right click');
+}
+
+// 18. Thumb + middle / ring does nothing at all (no click, no scroll, no right click)
+for (const f of ['middle', 'ring']) {
+  const r = run();
+  r.wait(400, hand(C));
+  r.wait(300, hand({ ...C, pinch: f }));
+  r.wait(150, hand(C));
+  ok(types(r.events) === '', `thumb+${f} does nothing`);
 }
 
 // 19. Fist = clutch: pointer pauses, hand can be repositioned, cursor continues from where it was
