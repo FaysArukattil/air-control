@@ -240,10 +240,13 @@ function resetSimState() {
 }
 
 const REEL_ITEMS = [
-  { title: 'Reel 1 · Spatial Audio', sub: 'V-sign for Next' },
-  { title: 'Reel 2 · Air Control', sub: 'Rock-sign for Previous' },
-  { title: 'Reel 3 · On-Device AI', sub: 'V-sign or Rock-sign' },
-];
+  { src: '/renderer/assets/reels/mkbhd1.mp4', user: '@mkbhd', color: '#38bdf8', caption: 'The most unnecessary Easter egg. Well played.', likes: '15.2K', comments: '234' },
+  { src: '/renderer/assets/reels/reelsample14.mp4', user: '@mkbhd', color: '#818cf8', caption: 'Night rides and good vibes', likes: '32.1K', comments: '702' },
+  { src: '/renderer/assets/reels/reelsample15.mp4', user: '@_gopeesh_007', color: '#34d399', caption: 'Minimal setup goals', likes: '22.3K', comments: '412' },
+  { src: '/renderer/assets/reels/reelsample16.mp4', user: '@kashmir_reels', color: '#f472b6', caption: 'Good books, better mood', likes: '16.5K', comments: '432' },
+  { src: '/renderer/assets/reels/reelsample22.mp4', user: '@tech_enthusiast', color: '#fbbf24', caption: 'Tech talk Tuesdays', likes: '18.7K', comments: '410' },
+  { src: '/renderer/assets/reels/reelsample23.mp4', user: '@10th_katta_chunkz', color: '#fb7185', caption: 'Just vibes. No worries', likes: '25.5K', comments: '530' },
+].sort(() => Math.random() - 0.5);
 
 function setFeedback(text, ok = false) {
   const el = $('practice-feedback');
@@ -386,20 +389,121 @@ function renderChallenge() {
     if (pracDone[4] && !autoAdvanceTimer) setFeedback('Brightness control complete. Pinch Next to continue.', true);
     else if (!pracDone[4]) setFeedback('Shaka pose: tilt thumb up, then down.');
   } else if (ch.id === 'reels') {
-    const item = REEL_ITEMS[simState.reelIdx];
-    stage.innerHTML = `
-      <div class="sim-reel-deck">
-        <strong style="font-size:15px;">${item.title}</strong>
-        <span style="font-size:12px;color:var(--text-sec);">${item.sub}</span>
-      </div>
-      <div class="check-chips">
-        <span class="check-chip ${simState.reelNext ? 'done' : ''}">V-Sign Next ${simState.reelNext ? '✓' : ''}</span>
-        <span class="check-chip ${simState.reelPrev ? 'done' : ''}">Rock-Sign Prev ${simState.reelPrev ? '✓' : ''}</span>
+    const N = REEL_ITEMS.length;
+    const at = (off) => REEL_ITEMS[((simState.reelIdx + off) % N + N) % N];
+    const slideHtml = (item) => `
+      <div class="reel-slide">
+        <video class="reel-video" src="${item.src}" autoplay muted loop playsinline preload="auto"></video>
+        <div class="reel-overlay">
+          <div class="reel-meta">
+            <div class="reel-user">
+              <span class="reel-avatar" style="background:${item.color}"></span>
+              <span>${item.user}</span>
+            </div>
+            <div class="reel-caption">${item.caption}</div>
+          </div>
+          <div class="reel-actions">
+            <div class="reel-act">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
+              <span>${item.likes}</span>
+            </div>
+            <div class="reel-act">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
+              <span>${item.comments}</span>
+            </div>
+          </div>
+        </div>
       </div>
     `;
-    if (pracDone[5] && !autoAdvanceTimer) setFeedback('All simulations complete. Pinch Finish to start Live control.', true);
-    else if (!pracDone[5]) setFeedback('Hold V-sign for Next, then Rock-sign for Previous.');
+    stage.innerHTML = `
+      <div class="reel-layout">
+        <div class="check-chips">
+          <span class="check-chip ${simState.reelNext ? 'done' : ''}" id="chip-reel-next">V-Sign Next ${simState.reelNext ? '✓' : ''}</span>
+          <span class="check-chip ${simState.reelPrev ? 'done' : ''}" id="chip-reel-prev">Rock-Sign Prev ${simState.reelPrev ? '✓' : ''}</span>
+        </div>
+        <div class="reel-phone" id="reel-phone">
+          <div class="reel-chrome-top">
+            <span>Reels</span>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+          </div>
+          <div class="reel-track" id="reel-track">
+            ${slideHtml(at(-1))}
+            ${slideHtml(at(0))}
+            ${slideHtml(at(1))}
+          </div>
+        </div>
+      </div>
+    `;
+    let wheelLock = 0;
+    $('reel-phone').addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const now = performance.now();
+      if (now < wheelLock || Math.abs(e.deltaY) < 12) return;
+      wheelLock = now + 420;
+      swipeReel(e.deltaY > 0 ? 'next' : 'prev');
+    }, { passive: false });
+    if (pracDone[5]) setFeedback('Infinite Reels active — keep scrolling or click Finish.', true);
+    else setFeedback('Hold V-sign for Next, then Rock-sign for Previous.');
   }
+}
+
+let reelBusy = false;
+function syncReelTrackDOM() {
+  const track = $('reel-track');
+  if (!track) return;
+  const N = REEL_ITEMS.length;
+  const slides = track.querySelectorAll('.reel-slide');
+  [-1, 0, 1].forEach((off, idx) => {
+    const item = REEL_ITEMS[((simState.reelIdx + off) % N + N) % N];
+    const s = slides[idx];
+    if (!s) return;
+    const vid = s.querySelector('video');
+    if (vid && vid.getAttribute('src') !== item.src) {
+      vid.setAttribute('src', item.src);
+      vid.load();
+      vid.play().catch(() => {});
+    }
+    const av = s.querySelector('.reel-avatar');
+    if (av) av.style.background = item.color;
+    const userSpan = s.querySelector('.reel-user span:last-child');
+    if (userSpan) userSpan.textContent = item.user;
+    const cap = s.querySelector('.reel-caption');
+    if (cap) cap.textContent = item.caption;
+    const nums = s.querySelectorAll('.reel-act span');
+    if (nums[0]) nums[0].textContent = item.likes;
+    if (nums[1]) nums[1].textContent = item.comments;
+  });
+}
+
+function swipeReel(dir) {
+  if (reelBusy) return;
+  const track = $('reel-track');
+  if (!track) return;
+  reelBusy = true;
+  if (dir === 'next') simState.reelNext = true;
+  else simState.reelPrev = true;
+
+  const cn = $('chip-reel-next'), cp = $('chip-reel-prev');
+  if (cn) { cn.classList.toggle('done', simState.reelNext); cn.textContent = 'V-Sign Next' + (simState.reelNext ? ' ✓' : ''); }
+  if (cp) { cp.classList.toggle('done', simState.reelPrev); cp.textContent = 'Rock-Sign Prev' + (simState.reelPrev ? ' ✓' : ''); }
+
+  track.classList.add('animating');
+  track.style.transform = dir === 'next' ? 'translate3d(0, -66.6667%, 0)' : 'translate3d(0, 0%, 0)';
+
+  setTimeout(() => {
+    const N = REEL_ITEMS.length;
+    simState.reelIdx = ((simState.reelIdx + (dir === 'next' ? 1 : -1)) % N + N) % N;
+    track.classList.remove('animating');
+    track.style.transform = 'translate3d(0, -33.3333%, 0)';
+    syncReelTrackDOM();
+    reelBusy = false;
+
+    if (simState.reelNext && simState.reelPrev && !pracDone[5]) {
+      pracDone[5] = true;
+      renderStepDots();
+      setFeedback('Infinite Reels active — keep scrolling or click Finish.', true);
+    }
+  }, 375);
 }
 
 function isCursorAt(el) {
@@ -513,15 +617,7 @@ function handlePracticeEvent(ev) {
     }
   } else if (ev.type === 'reel') {
     if (ch.id === 'reels') {
-      if (ev.dir === 'next') {
-        simState.reelIdx = (simState.reelIdx + 1) % REEL_ITEMS.length;
-        simState.reelNext = true;
-      } else {
-        simState.reelIdx = (simState.reelIdx - 1 + REEL_ITEMS.length) % REEL_ITEMS.length;
-        simState.reelPrev = true;
-      }
-      if (simState.reelNext && simState.reelPrev) completeChallenge(5);
-      else renderChallenge();
+      swipeReel(ev.dir === 'next' ? 'next' : 'prev');
     }
   }
 }
