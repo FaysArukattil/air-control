@@ -240,12 +240,12 @@ function resetSimState() {
 }
 
 const REEL_ITEMS = [
-  { src: '/renderer/assets/reels/mkbhd1.mp4', user: '@mkbhd', color: '#38bdf8', caption: 'The most unnecessary Easter egg. Well played.', likes: '15.2K', comments: '234' },
-  { src: '/renderer/assets/reels/reelsample14.mp4', user: '@mkbhd', color: '#818cf8', caption: 'Night rides and good vibes', likes: '32.1K', comments: '702' },
-  { src: '/renderer/assets/reels/reelsample15.mp4', user: '@_gopeesh_007', color: '#34d399', caption: 'Minimal setup goals', likes: '22.3K', comments: '412' },
-  { src: '/renderer/assets/reels/reelsample16.mp4', user: '@kashmir_reels', color: '#f472b6', caption: 'Good books, better mood', likes: '16.5K', comments: '432' },
-  { src: '/renderer/assets/reels/reelsample22.mp4', user: '@tech_enthusiast', color: '#fbbf24', caption: 'Tech talk Tuesdays', likes: '18.7K', comments: '410' },
-  { src: '/renderer/assets/reels/reelsample23.mp4', user: '@10th_katta_chunkz', color: '#fb7185', caption: 'Just vibes. No worries', likes: '25.5K', comments: '530' },
+  { src: '/renderer/assets/reels/mkbhd1.mp4', user: '@mkbhd', color: '#38bdf8', caption: 'The most unnecessary Easter egg. Well played.', likes: '15.2K', comments: '234', shares: '45' },
+  { src: '/renderer/assets/reels/reelsample14.mp4', user: '@mkbhd', color: '#818cf8', caption: 'Night rides and good vibes', likes: '32.1K', comments: '702', shares: '233' },
+  { src: '/renderer/assets/reels/reelsample15.mp4', user: '@_gopeesh_007', color: '#34d399', caption: 'Minimal setup goals', likes: '22.3K', comments: '412', shares: '89' },
+  { src: '/renderer/assets/reels/reelsample16.mp4', user: '@kashmir_reels', color: '#f472b6', caption: 'Good books, better mood', likes: '16.5K', comments: '432', shares: '130' },
+  { src: '/renderer/assets/reels/reelsample22.mp4', user: '@tech_enthusiast', color: '#fbbf24', caption: 'Tech talk Tuesdays', likes: '18.7K', comments: '410', shares: '94' },
+  { src: '/renderer/assets/reels/reelsample23.mp4', user: '@10th_katta_chunkz', color: '#fb7185', caption: 'Just vibes. No worries', likes: '25.5K', comments: '530', shares: '145' },
 ].sort(() => Math.random() - 0.5);
 
 function setFeedback(text, ok = false) {
@@ -314,6 +314,7 @@ function renderChallenge() {
   $('prac-next').textContent = pracIdx === CHALLENGES.length - 1 ? 'Finish' : 'Next';
   renderStepDots();
 
+  $('arena').classList.toggle('is-reels', ch.id === 'reels');
   const stage = $('arena-stage');
   stage.innerHTML = '';
 
@@ -394,23 +395,26 @@ function renderChallenge() {
     const slideHtml = (item) => `
       <div class="reel-slide">
         <video class="reel-video" src="${item.src}" autoplay muted loop playsinline preload="auto"></video>
-        <div class="reel-overlay">
-          <div class="reel-meta">
-            <div class="reel-user">
-              <span class="reel-avatar" style="background:${item.color}"></span>
-              <span>${item.user}</span>
-            </div>
-            <div class="reel-caption">${item.caption}</div>
+        <div class="reel-overlay"></div>
+        <div class="reel-meta">
+          <div class="reel-user">
+            <span class="reel-avatar" style="background:${item.color}"></span>
+            <span>${item.user}</span>
           </div>
-          <div class="reel-actions">
-            <div class="reel-act">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
-              <span>${item.likes}</span>
-            </div>
-            <div class="reel-act">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
-              <span>${item.comments}</span>
-            </div>
+          <div class="reel-caption">${item.caption}</div>
+        </div>
+        <div class="reel-actions">
+          <div class="reel-act">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
+            <span>${item.likes}</span>
+          </div>
+          <div class="reel-act">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
+            <span>${item.comments}</span>
+          </div>
+          <div class="reel-act">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+            <span>${item.shares}</span>
           </div>
         </div>
       </div>
@@ -472,6 +476,7 @@ function syncReelTrackDOM() {
     const nums = s.querySelectorAll('.reel-act span');
     if (nums[0]) nums[0].textContent = item.likes;
     if (nums[1]) nums[1].textContent = item.comments;
+    if (nums[2]) nums[2].textContent = item.shares;
   });
 }
 
