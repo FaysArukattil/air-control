@@ -95,7 +95,9 @@ function setView(view) {
   $('v-cursor').classList.toggle('visible', view === 'practice');
   document.querySelectorAll('.nav-btn').forEach((btn) => btn.classList.toggle('active', btn.dataset.view === view));
   document.querySelectorAll('.view').forEach((el) => el.classList.remove('active'));
-  $('view-' + view).classList.add('active');
+  const viewEl = $('view-' + view);
+  if (view === 'onboarding') void viewEl.offsetWidth;
+  viewEl.classList.add('active');
   updateBadge();
   if (view === 'practice') renderChallenge();
 }
@@ -116,7 +118,6 @@ $('onboard-start').onclick = () => {
   Object.assign(simState, { targetIdx: 0, menuOpen: false, vol: 50, volUp: false, volDn: false, bri: 55, briUp: false, briDn: false, reelIdx: 0, reelNext: false, reelPrev: false });
   setView('practice');
 };
-$('github-star').onclick = () => bridge.openExternal('https://github.com/FaysArukattil/air-control');
 
 // ---------- gesture gallery & spotlight modal ----------
 const CHALLENGE_INDEX_BY_GESTURE = { move: 0, clutch: 0, click: 1, rclick: 2, volume: 3, brightness: 4, reels: 5 };

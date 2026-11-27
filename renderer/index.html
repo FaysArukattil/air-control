@@ -34,95 +34,56 @@
     <!-- VIEW 0: ONBOARDING SCREEN -->
     <section id="view-onboarding" class="view onboarding-view">
       <div class="onboard-shell">
-        <div class="onboard-top">
-          <div class="onboard-brand">
-            <img src="/renderer/assets/icon.png" alt="Air Control" width="32" height="32" class="onboard-app-icon">
-            <span class="onboard-brand-name">Air Control</span>
-          </div>
-          <span class="onboard-chip"><i class="chip-dot"></i>On-Device · 60 Hz</span>
+        <div class="onboard-hero-icon anim-step anim-s1">
+          <img src="/renderer/assets/icon.png" alt="Air Control" width="76" height="76" class="onboard-app-icon">
         </div>
 
-        <!-- Animated Spatial Hero Showcase -->
-        <div class="hero-stage" id="hero-stage" data-scene="move">
-          <div class="hero-grid-bg"></div>
-          <div class="hero-glow"></div>
+        <header class="onboard-header">
+          <h1 class="onboard-title anim-step anim-s2">Air Control</h1>
+          <p class="onboard-subtitle anim-step anim-s3">Touchless control, effortlessly precise.</p>
+        </header>
 
-          <!-- Left: Live Miniature Spatial UI responding to gestures -->
-          <div class="hero-desktop">
-            <div class="hero-win-bar">
-              <span></span><span></span><span></span>
+        <ul class="onboard-features" aria-label="Capabilities">
+          <li class="onboard-feature anim-step anim-s4">
+            <span class="feature-glyph" aria-hidden="true">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M5 3l14 9-7 1.8-3.2 6.2L5 3z"/>
+              </svg>
+            </span>
+            <div class="feature-copy">
+              <div class="feature-name">Precision Cursor &amp; Click</div>
+              <div class="feature-detail">Steer smoothly with your index finger and pinch in mid-air to click.</div>
             </div>
+          </li>
 
-            <div class="hero-widgets">
-              <div class="hw-card hw-btn-card">
-                <div class="hw-label">Spatial Click</div>
-                <div class="hw-action-btn" id="hero-btn">
-                  <span>Pinch Tap</span>
-                  <i class="hw-ripple"></i>
-                </div>
-              </div>
-
-              <div class="hw-row">
-                <div class="hw-card hw-meter-card">
-                  <div class="hw-label">Level</div>
-                  <div class="hw-bar"><i class="hw-bar-fill"></i></div>
-                </div>
-                <div class="hw-card hw-reel-card">
-                  <div class="hw-reel-stack">
-                    <div class="hw-reel-item r1">Reel 01</div>
-                    <div class="hw-reel-item r2">Reel 02</div>
-                  </div>
-                </div>
-              </div>
+          <li class="onboard-feature anim-step anim-s5">
+            <span class="feature-glyph" aria-hidden="true">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 4v16"/><path d="m8 8 4-4 4 4"/><path d="m8 16 4 4 4-4"/>
+              </svg>
+            </span>
+            <div class="feature-copy">
+              <div class="feature-name">Fluid Scroll &amp; Reels</div>
+              <div class="feature-detail">Glide through pages, documents, and short video feeds effortlessly.</div>
             </div>
+          </li>
 
-            <!-- Choreographed Spatial Cursor -->
-            <div class="hero-cursor" id="hero-cursor">
-              <i class="hero-cursor-ring"></i>
+          <li class="onboard-feature anim-step anim-s6">
+            <span class="feature-glyph" aria-hidden="true">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>
+              </svg>
+            </span>
+            <div class="feature-copy">
+              <div class="feature-name">Instant System Controls</div>
+              <div class="feature-detail">Dial volume and screen brightness up or down from across the desk.</div>
             </div>
-          </div>
+          </li>
+        </ul>
 
-          <!-- Right: Real 60Hz Chroma-Keyed Human Hand Canvas -->
-          <div class="hero-hand-wrap">
-            <canvas id="hero-hand-canvas" data-hand-gesture="move"></canvas>
-          </div>
-
-          <div class="hero-caption-pill">
-            <span class="hero-cap-dot"></span>
-            <span id="hero-caption-text">Move — Open palm steers pointer</span>
-          </div>
+        <div class="onboard-actions anim-step anim-s7">
+          <button id="onboard-start" class="cta-primary">Get Started</button>
         </div>
-
-        <!-- Interactive Scene Selector -->
-        <div class="hero-tabs" id="hero-tabs">
-          <button type="button" class="hero-tab active" data-scene="move">Move</button>
-          <button type="button" class="hero-tab" data-scene="click">Click</button>
-          <button type="button" class="hero-tab" data-scene="volume">Levels</button>
-          <button type="button" class="hero-tab" data-scene="reels">Reels</button>
-        </div>
-
-        <!-- Editorial Copy + Single Primary CTA -->
-        <div class="onboard-copy">
-          <h2 class="onboard-title">Touchless control,<br>effortlessly precise.</h2>
-          <p class="onboard-desc">Steer your cursor, pinch to click, scroll reels, and adjust your system in mid-air using only your webcam.</p>
-        </div>
-
-        <button id="onboard-start" class="cta-primary">
-          <span>Get Started</span>
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" class="cta-arrow">
-            <path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>
-          </svg>
-        </button>
-
-        <footer class="onboard-footer">
-          <div class="author-line">Developed by <strong>FaysArukattil</strong></div>
-          <button id="github-star" class="github-pill" type="button">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-              <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/>
-            </svg>
-            Star on GitHub
-          </button>
-        </footer>
       </div>
     </section>
 
