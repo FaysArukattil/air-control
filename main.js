@@ -265,15 +265,16 @@ async function createWindow() {
 
   session.defaultSession.setPermissionRequestHandler((_wc, perm, cb) => cb(perm === 'media'));
 
-  const iconPath = path.join(__dirname, 'build', 'icon.png');
-  if (process.platform === 'darwin' && app.dock && fs.existsSync(iconPath)) {
-    app.dock.setIcon(iconPath);
+  const dockIcon = path.join(__dirname, 'build', 'icon.png');
+  const winIcon = path.join(__dirname, 'build', process.platform === 'win32' ? 'icon.ico' : 'icon.png');
+  if (process.platform === 'darwin' && app.dock && fs.existsSync(dockIcon)) {
+    app.dock.setIcon(dockIcon);
   }
 
   win = new BrowserWindow({
     width: 520, height: 740, minWidth: 440, minHeight: 620,
     title: 'Air Control',
-    icon: iconPath,
+    icon: winIcon,
     alwaysOnTop: true,
     backgroundColor: '#0e1116',
     webPreferences: {
