@@ -227,7 +227,7 @@ body {
 .onboard-hero-icon {
   display: flex;
   justify-content: center;
-  margin-bottom: 20px;
+  margin-bottom: 22px;
 }
 
 .onboard-app-icon {
@@ -241,7 +241,7 @@ body {
 .onboard-header {
   width: 100%;
   text-align: center;
-  margin-bottom: 30px;
+  margin-bottom: 34px;
 }
 
 .onboard-title {
@@ -254,6 +254,7 @@ body {
 }
 
 .onboard-subtitle {
+  margin: 10px auto 0;
   font-size: 15px;
   font-weight: 400;
   letter-spacing: -0.012em;
@@ -265,11 +266,12 @@ body {
 .onboard-points {
   list-style: none;
   width: 100%;
-  margin: 0 0 36px;
+  margin: 0 0 40px;
   padding: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
+  gap: 18px;
 }
 
 .onboard-point {
@@ -277,9 +279,11 @@ body {
   align-items: center;
   justify-content: center;
   text-align: center;
+  gap: 11px;
   font-size: 14px;
   font-weight: 500;
   letter-spacing: -0.012em;
+  line-height: 1.4;
   color: rgba(245, 245, 247, 0.88);
 }
 
@@ -1020,8 +1024,13 @@ body {
 }
 
 @keyframes orbSpin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
+  from {
+    transform: rotate(0deg);
+  }
+
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .target-burst {
@@ -1036,8 +1045,15 @@ body {
 }
 
 @keyframes orbBurst {
-  from { opacity: 0.95; transform: translate(-50%, -50%) scale(0.8); }
-  to { opacity: 0; transform: translate(-50%, -50%) scale(2.2); }
+  from {
+    opacity: 0.95;
+    transform: translate(-50%, -50%) scale(0.8);
+  }
+
+  to {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(2.2);
+  }
 }
 
 .sim-tap-btn {
@@ -1211,8 +1227,15 @@ body {
 }
 
 @keyframes reelPop {
-  from { opacity: 0.4; transform: translateY(12px) scale(0.96); }
-  to { opacity: 1; transform: translateY(0) scale(1); }
+  from {
+    opacity: 0.4;
+    transform: translateY(12px) scale(0.96);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
 
 .practice-footer {
