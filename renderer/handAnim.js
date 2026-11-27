@@ -369,7 +369,8 @@ function drawSequenceToCanvas(canvas, sample) {
     }
 
     const cAsp = canvas.width / canvas.height;
-    const iAsp = f0.img.naturalWidth / f0.img.naturalHeight;
+    // Source 560x350 JPEGs are ~18% horizontally compressed relative to natural hand proportions
+    const iAsp = (f0.img.naturalWidth / f0.img.naturalHeight) * 1.18;
     const sx = cAsp > iAsp ? cAsp / iAsp : 1.0;
     const sy = cAsp < iAsp ? iAsp / cAsp : 1.0;
     gl.uniform2f(uScale, sx, sy);

@@ -778,9 +778,9 @@ body {
 
 .demo-canvas-wrap {
   position: relative;
-  width: 340px;
+  width: 380px;
   max-width: 100%;
-  aspect-ratio: 16 / 10;
+  aspect-ratio: 19 / 10;
   flex: 0 0 auto;
   overflow: hidden;
   background: transparent;
@@ -1379,9 +1379,9 @@ body {
 
 .spotlight-stage {
   position: relative;
-  width: 320px;
+  width: 340px;
   max-width: 100%;
-  aspect-ratio: 16 / 10;
+  aspect-ratio: 19 / 10;
   margin: 0 auto;
   border-radius: var(--radius-md);
   background: var(--bg);
