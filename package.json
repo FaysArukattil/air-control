@@ -22,7 +22,7 @@
   },
   "dependencies": {
     "@mediapipe/tasks-vision": "^0.10.21",
-    "@nut-tree-fork/nut-js": "^4.2.6"
+    "@nut-tree-fork/libnut": "^4.2.6"
   },
   "devDependencies": {
     "electron": "^33.0.0",
@@ -31,6 +31,9 @@
   "build": {
     "appId": "io.github.faysarukattil.aircontrol",
     "productName": "Air Control",
+    "compression": "maximum",
+    "asar": true,
+    "afterPack": "scripts/trim-locales.js",
     "afterSign": "scripts/adhoc-sign.js",
     "files": [
       "main.js",
@@ -38,20 +41,41 @@
       "build/**",
       "renderer/**",
       "models/**",
-      "node_modules/**"
+      "node_modules/**",
+      "!test/**",
+      "!scripts/**",
+      "!docs/**",
+      "!.github/**",
+      "!*.md",
+      "!install-*",
+      "!**/*.map",
+      "!**/*.d.ts",
+      "!node_modules/**/README*",
+      "!node_modules/**/CHANGELOG*",
+      "!node_modules/**/HISTORY*",
+      "!node_modules/**/.github/**",
+      "!node_modules/**/test/**",
+      "!node_modules/**/tests/**",
+      "!node_modules/**/example/**",
+      "!node_modules/**/examples/**",
+      "!node_modules/@mediapipe/tasks-vision/vision_bundle.cjs*",
+      "!node_modules/@mediapipe/tasks-vision/wasm/vision_wasm_module_internal.*",
+      "!node_modules/@mediapipe/tasks-vision/wasm/vision_wasm_nosimd_internal.*",
+      "!node_modules/@nut-tree-fork/libnut-linux/**"
     ],
     "asarUnpack": [
       "**/*.node",
       "**/*.dll",
-      "node_modules/@nut-tree-fork/libnut/node_modules/**",
       "node_modules/@nut-tree-fork/libnut-darwin/**",
       "node_modules/@nut-tree-fork/libnut-win32/**",
-      "node_modules/@nut-tree-fork/node-mac-permissions/**",
       "models/**"
     ],
     "mac": {
       "icon": "build/icon.icns",
       "category": "public.app-category.utilities",
+      "electronLanguages": [
+        "en-US"
+      ],
       "identity": null,
       "hardenedRuntime": false,
       "gatekeeperAssess": false,
@@ -87,6 +111,7 @@
     "nsis": {
       "oneClick": true,
       "perMachine": false,
+      "differentialPackage": false,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "artifactName": "Air-Control-Setup.exe"

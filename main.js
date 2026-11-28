@@ -12,8 +12,7 @@ function perfMark(label, extra = '') {
   console.log(`[perf] +${String(ms).padStart(5)}ms main: ${label}${extra ? ' (' + extra + ')' : ''}`);
 }
 
-let nut = null;
-let libnut = null;                   // raw native lib, used for real drag events while the button is held
+let libnut = null;                // direct native OS input bridge (@nut-tree-fork/libnut)
 let isDown = false;
 let reelMode = 'keys';               // 'keys' | 'wheel' (auto-detect reels, use that method there) | 'reels' (always one step) | 'page' (always continuous)
 const REEL_TITLES = /reels?\b|shorts|tiktok|instagram|snapchat|spotlight|youtube/i;   // active window titles treated as "reels" (edit to taste)
@@ -94,17 +93,15 @@ function requireNativePkg(pkg) {
 
 async function loadNut() {
   try {
-    nut = require('@nut-tree-fork/nut-js');
-    try { libnut = requireNativePkg('@nut-tree-fork/libnut/dist/import_libnut').libnut; } catch {
-      try { libnut = require('@nut-tree-fork/libnut/dist/import_libnut').libnut; } catch { libnut = null; }
-    }
-    nut.mouse.config.autoDelayMs = 0;
-    nut.keyboard.config.autoDelayMs = 0;
-    screenSize = { w: await nut.screen.width(), h: await nut.screen.height() };
+    libnut = requireNativePkg('@nut-tree-fork/libnut/dist/import_libnut').libnut;
+    libnut.setMouseDelay(0);
+    libnut.setKeyboardDelay(0);
+    const sz = libnut.getScreenSize();
+    screenSize = { w: sz.width, h: sz.height };
     perfMark('nut/libnut loaded', `libnut=${!!libnut}`);
     return true;
   } catch (e) {
-    console.error('nut.js failed to load:', e);
+    console.error('libnut failed to load:', e);
     if (process.env.AIR_CONTROL_SMOKE !== '1') {
       dialog.showMessageBox({
         type: 'error',
@@ -137,47 +134,43 @@ async function drain() {
 }
 
 async function perform(ev) {
-  if (!nut) return;
-  const { mouse, Button, Point } = nut;
+  if (!libnut) return;
   switch (ev.type) {
     case 'move': {
       const x = Math.round(ev.x), y = Math.round(ev.y);
       // With the button held, emit real "drag" events (plain moves don't drag on macOS / some apps).
-      if (libnut) { try { return isDown && libnut.dragMouse ? libnut.dragMouse(x, y) : libnut.moveMouse(x, y); } catch { } }
-      return mouse.setPosition(new Point(x, y));
+      return isDown && libnut.dragMouse ? libnut.dragMouse(x, y) : libnut.moveMouse(x, y);
     }
     // libnut is synchronous (no async/promise overhead) => the click lands the instant the gesture fires
-    case 'down': isDown = true; if (libnut) { try { return libnut.mouseToggle('down', 'left'); } catch { } } return mouse.pressButton(Button.LEFT);
-    case 'up': isDown = false; if (libnut) { try { return libnut.mouseToggle('up', 'left'); } catch { } } return mouse.releaseButton(Button.LEFT);
-    case 'click': return mouse.click(Button.LEFT);
-    case 'rclick': return mouse.click(Button.RIGHT);
+    case 'down': isDown = true; return libnut.mouseToggle('down', 'left');
+    case 'up': isDown = false; return libnut.mouseToggle('up', 'left');
+    case 'click': return libnut.mouseClick('left');
+    case 'rclick': return libnut.mouseClick('right');
     case 'reel': {
       const next = ev.dir === 'next';
       reelCtxPage = await isPageContext();               // normal page: scroll, and keep scrolling on 'reelHold'
-      if (reelCtxPage) return next ? mouse.scrollDown(PAGE_SCROLL) : mouse.scrollUp(PAGE_SCROLL);
-      if (reelMode === 'wheel') return next ? mouse.scrollDown(REEL_WHEEL_SCROLL) : mouse.scrollUp(REEL_WHEEL_SCROLL);
-      const { keyboard, Key } = nut;
-      const key = next ? Key.Down : Key.Up;
-      await keyboard.pressKey(key);
-      return keyboard.releaseKey(key);
+      if (reelCtxPage) return libnut.scrollMouse(0, next ? -PAGE_SCROLL : PAGE_SCROLL);
+      if (reelMode === 'wheel') return libnut.scrollMouse(0, next ? -REEL_WHEEL_SCROLL : REEL_WHEEL_SCROLL);
+      const key = next ? 'down' : 'up';
+      libnut.keyToggle(key, 'down', []);
+      return libnut.keyToggle(key, 'up', []);
     }
     case 'reelHold': {                                   // pose still held after firing
       if (!reelCtxPage) return;                          // reels: one step per gesture, as before
-      return ev.dir === 'next' ? mouse.scrollDown(PAGE_SCROLL) : mouse.scrollUp(PAGE_SCROLL);
+      return libnut.scrollMouse(0, ev.dir === 'next' ? -PAGE_SCROLL : PAGE_SCROLL);
     }
     case 'knob': if (knobPending[ev.target] !== undefined) { knobPending[ev.target] += ev.amount; drainKnob(); } return;
-    case 'scroll': return ev.amount > 0 ? mouse.scrollDown(ev.amount * SCROLL_MULT) : mouse.scrollUp(-ev.amount * SCROLL_MULT);
+    case 'scroll': return libnut.scrollMouse(0, -ev.amount * SCROLL_MULT);
   }
 }
 
 // ---------- reels vs normal page (decided by the active window title) ----------
-const timeout = (ms) => new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms));
 async function isPageContext() {
   if (reelMode === 'page') return true;
   if (reelMode === 'reels') return false;
   try {
-    const w = await Promise.race([nut.getActiveWindow(), timeout(200)]);
-    const title = (await Promise.race([w.title, timeout(200)]) || '').trim();
+    const winHandle = libnut.getActiveWindow();
+    const title = (libnut.getWindowTitle(winHandle) || '').trim();
     if (!title) return false;                            // empty/blocked title (e.g. macOS permissions) => treat as reels
     return !REEL_TITLES.test(title);
   } catch (e) {
@@ -284,7 +277,7 @@ async function showOsd(target, level) {
 
 // Never leave the OS mouse button stuck down when the app closes.
 async function releaseIfDown() {
-  if (isDown && nut) { isDown = false; try { await nut.mouse.releaseButton(nut.Button.LEFT); } catch { } }
+  if (isDown && libnut) { isDown = false; try { libnut.mouseToggle('up', 'left'); } catch { } }
 }
 
 // ---------- permissions ----------

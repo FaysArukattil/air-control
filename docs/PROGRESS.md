@@ -142,5 +142,11 @@ All packaging, CI/CD release automation, open-source documentation, supporting G
   - Kicked off `ensureLandmarker()` immediately at script start, cached working delegate (`GPU`/`CPU`) in `localStorage` with `3500ms` GPU timeout fallback, and added `64x64` dummy canvas warmup right after model creation (moved `295ms` cold shader compile into camera open time → first real webcam frame down to **`20ms`**).
   - Unblocked `BrowserWindow` creation from `ensureCameraAccess()` (`window shown` `803ms → 456ms`), added `powerSaveBlocker` (`prevent-app-suspension`) while tracking is active, cached `DrawingUtils` in a `WeakMap`, skipped canvas/DOM updates when `document.hidden`, and memoized HUD DOM writes (`avgFrame` `23.20ms → 14.77ms`, non-ML frame overhead `0.08ms`).
 
+- **Stage 2.1–2.4 (Packaging, WASM, Locales, `nut-js` → `libnut`)**:
+  - Added `compression: "maximum"`, `mac.electronLanguages: ["en-US"]`, `nsis.differentialPackage: false`, `scripts/trim-locales.js` (`afterPack` strips non-`en-US.pak` locales on Windows/Linux and prunes opposite-OS `libnut-*` bindings).
+  - Pruned dev/map/dts/doc files, unused `@mediapipe/tasks-vision` WASMs (`vision_wasm_module_internal.*`, `vision_wasm_nosimd_internal.*`, keeping SIMD `vision_wasm_internal.{js,wasm}`), and `libnut-linux`.
+  - Replaced `@nut-tree-fork/nut-js` with direct `@nut-tree-fork/libnut` (`main.js`), removing **108** transitive packages (`jimp`, `gifwrap`, `@jimp/*`, `pixelmatch`, `pngjs`, `clipboardy`, etc.); `node_modules` dropped `606 MB → 575 MB`.
+  - Measured `dist/mac-arm64/Air Control.app` `298 MB → 263 MB` (`app.asar` `55 MB → 20 MB`), `dist/Air-Control-mac-arm64.dmg` `129.2 MB → 108.9 MB` (`103.8 MiB`, **-20.3 MB**), `nut/libnut loaded` `+573 ms → +76 ms`, and verified `[smoke] loaded nutOk=true`.
+
 ## Phase 3 Next Steps
-1. Stage 2.1–2.4: Prune Electron locales (`electronLanguages: ["en-US"]` + Windows `locales/*.pak` cleanup), prune dev/map/dts files + duplicate MediaPipe WASMs, switch `main.js` from `@nut-tree-fork/nut-js` to direct `@nut-tree-fork/libnut` (`package.json` dep removal + `npm install` refresh), and measure app/DMG size after each.
+1. Stage 2.5–2.7: Optimize `renderer/assets/frames/` (downsample 60fps→30fps since WebGL2 dual-texture interpolates at 60Hz+ + `cwebp -q 68`) and `renderer/assets/icon.png`, rebuild `.app` & `.dmg`, verify `adhoc-sign` + smoke test + sizes.
