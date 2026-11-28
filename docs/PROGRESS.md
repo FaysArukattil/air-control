@@ -125,3 +125,16 @@ All packaging, CI/CD release automation, open-source documentation, supporting G
 1. Cancel the stuck `v1.0.1` GitHub Actions run, commit + push `main`, and move/re-push tag `v1.0.1`.
 2. Verify CI `build-mac` (`macos-15`) Mach-O/DMG/headless launch smoke test and `mac-smoke-log` artifact.
 3. On real Apple Silicon Mac and real Windows x64 PC, test both one-line installers (`install-mac.sh` / `install-windows.ps1`) and manual downloads (SmartScreen, Gatekeeper **Done → Open Anyway**, Camera + Accessibility prompts, live cursor/gesture control).
+
+---
+
+# Phase 3: Performance and size optimization
+
+## Phase 3 Checklist
+- [x] Stage 0: Baseline startup timing (`AIR_PERF=1`) and disk/app/DMG sizes (`docs/PERFORMANCE.md` Before table)
+- [ ] Stage 1: Startup delay / lag fixes (`handAnim.js` lazy preload, `app.js` early model/delegate cache + warmup + loading UI, `main.js` startup/throttling, per-frame smoothness & budget)
+- [ ] Stage 2: Installer and app size reduction (compression/locales/files pruning, MediaPipe WASM trimming, nut.js/libnut investigation, dependency & asset optimization, rebuild + verify)
+- [ ] Stage 3: Final `docs/PERFORMANCE.md` report, `README.md` Performance section, and final verification
+
+## Phase 3 Next Steps
+1. Stage 1.1 & 1.2: Fix `renderer/handAnim.js` frame preload storm (lazy-load active gesture first frame immediately, concurrency 2-3, `requestIdleCallback` background preload after tracking starts) and optimize `renderer/app.js` model/delegate startup (cached working delegate in `localStorage`, immediate `ensureLandmarker()` + dummy canvas warm-up during camera open).

@@ -6,5 +6,6 @@ contextBridge.exposeInMainWorld('air', {
 	saveLog: (name, text) => ipcRenderer.invoke('save-log', name, text),
 	setPinned: (v) => ipcRenderer.send('pin', v),
 	openExternal: (url) => ipcRenderer.send('open-external', url),
+	perf: (label, extra) => ipcRenderer.send('perf', label, extra),
 	onInit: (cb) => ipcRenderer.on('init', (_e, data) => cb(data)),
 });

@@ -6,7 +6,13 @@ const video = $('video'), canvas = $('overlay'), ctx = canvas.getContext('2d');
 const pipCanvas = $('pip-canvas'), pipCtx = pipCanvas.getContext('2d');
 const msg = (text, err = false) => { $('msg').textContent = text; $('msg').className = err ? 'err' : ''; };
 
-const bridge = window.air || { send() { }, setPinned() { }, setReelMode() { }, openExternal() { }, saveLog: async () => null, onInit() { } };
+const bridge = window.air || { send() { }, setPinned() { }, setReelMode() { }, openExternal() { }, perf() { }, saveLog: async () => null, onInit() { } };
+const urlSearch = new URLSearchParams(location.search);
+const PERF = urlSearch.has('perf');
+const PERF_LIVE = urlSearch.get('live') === '1';
+const PERF_DELEGATE = urlSearch.get('delegate');
+const rPerf = (label, extra = '') => { if (PERF) bridge.perf?.(label, extra); };
+rPerf('DOM ready');
 let screenSize = { w: screen.width, h: screen.height };
 let engine = null, landmarker = null, nutOk = true;
 let activeView = 'live'; // 'onboarding' | 'live' | 'practice' | 'gestures'
@@ -965,6 +971,7 @@ $('gestures-back').onclick = () => setView('live');
 // ---------- engine wiring ----------
 function makeEngine() {
   engine = new GestureEngine((ev) => {
+    if (PERF && ev.type === 'move' && !perfMoved) { perfMoved = true; rPerf('first cursor move'); }
     if (ev.type !== 'move') frameEvents.push(ev);
     if (activeView === 'practice') {
       handlePracticeEvent(ev);
@@ -985,18 +992,25 @@ bridge.onInit((d) => {
 });
 
 // ---------- camera + model ----------
+let perfVideoFrame = false, perfLandmark = false, perfMoved = false;
+let perfFrameCount = 0, perfDetectSum = 0, perfTotalSum = 0;
 let landmarkerPromise = null;
 function ensureLandmarker() {
   if (landmarkerPromise) return landmarkerPromise;
   landmarkerPromise = (async () => {
+    const tW0 = PERF ? performance.now() : 0;
     const vision = await import('/node_modules/@mediapipe/tasks-vision/vision_bundle.mjs');
     const fileset = await vision.FilesetResolver.forVisionTasks('/node_modules/@mediapipe/tasks-vision/wasm');
+    if (PERF) rPerf('wasm fileset resolved', `dt=${Math.round(performance.now() - tW0)}ms`);
     const make = (delegate) => vision.HandLandmarker.createFromOptions(fileset, {
       baseOptions: { modelAssetPath: '/models/hand_landmarker.task', delegate },
       runningMode: 'VIDEO', numHands: 1,
       minHandDetectionConfidence: 0.6, minHandPresenceConfidence: 0.6, minTrackingConfidence: 0.6,
     });
-    try { landmarker = await make('GPU'); } catch { landmarker = await make('CPU'); }
+    const tM0 = PERF ? performance.now() : 0;
+    let chosen = PERF_DELEGATE || 'GPU';
+    try { landmarker = await make(chosen); } catch { chosen = 'CPU'; landmarker = await make('CPU'); }
+    if (PERF) rPerf('model created', `delegate=${chosen}, dt=${Math.round(performance.now() - tM0)}ms`);
     window.DrawingUtils = vision.DrawingUtils; window.HandLandmarkerClass = vision.HandLandmarker;
     return landmarker;
   })();
@@ -1009,9 +1023,11 @@ function ensureTracker() {
   trackerPromise = (async () => {
     if (!engine) makeEngine();
     const camTask = (async () => {
+      const tC0 = PERF ? performance.now() : 0;
       const stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480, frameRate: { ideal: 60, min: 30 } }, audio: false });
       video.srcObject = stream;
       await video.play();
+      if (PERF) rPerf('camera stream started', `dt=${Math.round(performance.now() - tC0)}ms`);
     })();
     const modelTask = ensureLandmarker();
 
@@ -1026,8 +1042,8 @@ function ensureTracker() {
 }
 
 async function start() {
-  let onboarded = false;
-  try { onboarded = !!localStorage.getItem(ONBOARD_KEY); } catch { }
+  let onboarded = PERF_LIVE;
+  try { if (!onboarded) onboarded = !!localStorage.getItem(ONBOARD_KEY); } catch { }
   setView(onboarded ? 'live' : 'onboarding');
 
   if (!onboarded) {
@@ -1049,8 +1065,12 @@ function loop() {
   if (video.readyState >= 2 && video.currentTime !== lastVideoTime) {
     lastVideoTime = video.currentTime;
     const now = performance.now();
+    if (PERF && !perfVideoFrame) { perfVideoFrame = true; rPerf('first video frame', `${video.videoWidth}x${video.videoHeight}`); }
+    const tD0 = PERF ? performance.now() : 0;
     const res = landmarker.detectForVideo(video, now);
+    const tD1 = PERF ? performance.now() : 0;
     const lm = res.landmarks && res.landmarks[0] && res.landmarks[0].length === 21 ? res.landmarks[0] : null;
+    if (PERF && !perfLandmark) { perfLandmark = true; rPerf('first landmark result', `detectDt=${Math.round(tD1 - tD0)}ms, hand=${!!lm}`); }
     const aspect = video.videoWidth / video.videoHeight;
     frameEvents = [];
     const info = engine.update(lm, now, aspect);
@@ -1059,6 +1079,15 @@ function loop() {
     const kt = frameEvents.find((e) => e.type === 'knobTarget');
     if (kt) $('last').textContent = 'Active: ' + kt.target;
     draw(lm, info);
+    if (PERF) {
+      const tEnd = performance.now();
+      perfFrameCount++;
+      perfDetectSum += (tD1 - tD0);
+      perfTotalSum += (tEnd - tD0);
+      if (perfFrameCount === 30) {
+        rPerf('steady-state 30 frames', `avgDetect=${(perfDetectSum / 30).toFixed(2)}ms, avgFrame=${(perfTotalSum / 30).toFixed(2)}ms`);
+      }
+    }
   }
   (video.requestVideoFrameCallback ? video.requestVideoFrameCallback.bind(video) : requestAnimationFrame)(loop);
 }

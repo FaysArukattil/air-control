@@ -4,6 +4,14 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 
+const PERF = process.env.AIR_PERF === '1';
+const PERF_T0 = PERF ? Date.now() : 0;
+function perfMark(label, extra = '') {
+  if (!PERF) return;
+  const ms = Date.now() - PERF_T0;
+  console.log(`[perf] +${String(ms).padStart(5)}ms main: ${label}${extra ? ' (' + extra + ')' : ''}`);
+}
+
 let nut = null;
 let libnut = null;                   // raw native lib, used for real drag events while the button is held
 let isDown = false;
@@ -93,6 +101,7 @@ async function loadNut() {
     nut.mouse.config.autoDelayMs = 0;
     nut.keyboard.config.autoDelayMs = 0;
     screenSize = { w: await nut.screen.width(), h: await nut.screen.height() };
+    perfMark('nut/libnut loaded', `libnut=${!!libnut}`);
     return true;
   } catch (e) {
     console.error('nut.js failed to load:', e);
@@ -321,7 +330,9 @@ function ensureAccessibilityAccess() {
 
 // ---------- window ----------
 async function createWindow() {
+  perfMark('app ready');
   const port = await startServer();
+  perfMark('local server listening', `port=${port}`);
   const nutPromise = loadNut();
   await ensureCameraAccess();
 
@@ -347,7 +358,9 @@ async function createWindow() {
   });
   win.setAlwaysOnTop(true, 'floating');
   win.setMenuBarVisibility(false);
+  perfMark('window created');
   win.once('ready-to-show', () => {
+    perfMark('window shown');
     win.show();
     ensureAccessibilityAccess();
   });
@@ -358,7 +371,12 @@ async function createWindow() {
       win.webContents.send('init', { screen: screenSize, nutOk, platform: process.platform });
     }
   });
-  await win.loadURL(`http://127.0.0.1:${port}/renderer/index.html`);
+  const urlParams = [];
+  if (PERF) urlParams.push(`perf=${PERF_T0}`);
+  if (process.env.AIR_PERF_LIVE === '1') urlParams.push('live=1');
+  if (process.env.AIR_PERF_DELEGATE) urlParams.push(`delegate=${encodeURIComponent(process.env.AIR_PERF_DELEGATE)}`);
+  const urlQuery = urlParams.length ? `?${urlParams.join('&')}` : '';
+  await win.loadURL(`http://127.0.0.1:${port}/renderer/index.html${urlQuery}`);
 }
 
 ipcMain.on('input', (_e, ev) => inject(ev));
@@ -372,6 +390,7 @@ ipcMain.handle('save-log', async (_e, name, text) => {
 });
 ipcMain.on('pin', (_e, v) => win && win.setAlwaysOnTop(!!v, 'floating'));
 ipcMain.on('open-external', (_e, url) => { if (typeof url === 'string' && /^https:\/\//.test(url)) shell.openExternal(url); });
+ipcMain.on('perf', (_e, label, extra) => perfMark(`renderer: ${label}`, extra));
 
 app.commandLine.appendSwitch('log-level', '3');
 process.on('SIGTERM', () => { releaseIfDown(); app.exit(0); });
