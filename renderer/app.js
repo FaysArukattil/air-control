@@ -648,6 +648,21 @@ function renderMeterCard(target, val, up, dn) {
         <path d="M12 2v2.2M12 19.8V22M4.93 4.93l1.55 1.55M17.52 17.52l1.55 1.55M2 12h2.2M19.8 12H22M6.48 17.52l-1.55 1.55M19.07 4.93l-1.55 1.55"></path>
       </svg>`;
 
+  const stepPill = (id, label, done, isUp) => `
+    <div class="cc-step-pill ${done ? 'done' : ''}" id="${id}">
+      <svg class="cc-step-arrow ${isUp ? 'is-up' : 'is-down'}" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="${isUp ? 'M12 19V5' : 'M12 5v14'}" />
+        <path d="${isUp ? 'm6 11 6-6 6 6' : 'm6 13 6 6 6-6'}" />
+      </svg>
+      <span class="cc-step-text">${label}</span>
+      <span class="cc-step-check" aria-hidden="true">
+        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="20 6 9 17 4 12" />
+        </svg>
+      </span>
+    </div>
+  `;
+
   return `
     <div class="cc-meter-pod glass ${isVol ? 'cc-volume' : 'cc-brightness'}" id="${isVol ? 'sim-vol-box' : 'sim-bri-box'}">
       <div class="cc-capsule" id="sim-cc-capsule" style="box-shadow:${capsuleGlow}">
@@ -660,9 +675,9 @@ function renderMeterCard(target, val, up, dn) {
           <span class="cc-sub">${isVol ? 'Fist + thumb tilt' : 'Shaka + thumb tilt'}</span>
         </div>
         <div class="cc-val" id="sim-meter-val">${val}%</div>
-        <div class="cc-chips">
-          <span class="check-chip ${up ? 'done' : ''}" id="chip-knob-up">↑ Tilt Up ${up ? '✓' : ''}</span>
-          <span class="check-chip ${dn ? 'done' : ''}" id="chip-knob-dn">↓ Tilt Down ${dn ? '✓' : ''}</span>
+        <div class="cc-steps">
+          ${stepPill('chip-knob-up', 'Tilt Up', up, true)}
+          ${stepPill('chip-knob-dn', 'Tilt Down', dn, false)}
         </div>
       </div>
     </div>
@@ -701,13 +716,22 @@ function updateKnobMeterDOM(target) {
     }
   }
   const cUp = $('chip-knob-up'), cDn = $('chip-knob-dn');
-  if (cUp) { cUp.classList.toggle('done', up); cUp.textContent = '↑ Tilt Up' + (up ? ' ✓' : ''); }
-  if (cDn) { cDn.classList.toggle('done', dn); cDn.textContent = '↓ Tilt Down' + (dn ? ' ✓' : ''); }
+  if (cUp) cUp.classList.toggle('done', up);
+  if (cDn) cDn.classList.toggle('done', dn);
   const idx = isVol ? 4 : 5;
   if (!pracDone[idx]) {
     if (up && !dn) setFeedback(isVol ? 'Great! Now tilt thumb down to lower.' : 'Great! Now tilt thumb down to dim.');
     else if (dn && !up) setFeedback(isVol ? 'Great! Now tilt thumb up to raise.' : 'Great! Now tilt thumb up to brighten.');
   }
+}
+
+function updateKnobPoseLive(info, chId) {
+  const cUp = $('chip-knob-up'), cDn = $('chip-knob-dn'), cap = $('sim-cc-capsule');
+  if (!cUp || !cDn) return;
+  const active = info && info.knob && info.knob.target === chId ? info.knob.dir : 0;
+  cUp.classList.toggle('is-active', active > 0);
+  cDn.classList.toggle('is-active', active < 0);
+  if (cap) cap.classList.toggle('is-active', active !== 0);
 }
 
 function checkTouchTargets(allowCheck) {
@@ -1063,7 +1087,9 @@ function draw(lm, info) {
     drawLandmarksOn(pipCanvas, pipCtx, lm, color, info, true);
     $('pip-mode').textContent = label;
     $('pip-mode').style.color = color;
-    if (CHALLENGES[pracIdx].id === 'clutch') updateClutchDemo(info);
+    const chId = CHALLENGES[pracIdx].id;
+    if (chId === 'clutch') updateClutchDemo(info);
+    else if (chId === 'volume' || chId === 'brightness') updateKnobPoseLive(info, chId);
   } else if (activeView === 'live') {
     drawLandmarksOn(canvas, ctx, lm, color, info, false);
     $('mode').textContent = label;
