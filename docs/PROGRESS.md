@@ -8,8 +8,8 @@ Package **Air Control** for one-click unsigned distribution via GitHub Actions:
 
 ## 2. Placeholders still to replace
 - `<GITHUB_USER>` — appears in: `package.json`, `README.md`, `LICENSE`
-- `<REPO>` — appears in: `package.json`, `README.md`
-- `<CHAI_URL>` — appears in: `README.md`, `.github/FUNDING.yml`, `main.js` / `renderer/index.html` (if in-app link added)
+- `<REPO>` — appears in: `package.json`, `README.md`, `CONTRIBUTING.md`
+- `<CHAI_URL>` — appears in: `README.md`, `.github/FUNDING.yml`, `renderer/index.html` / `renderer/app.js` (if in-app link added)
 
 ## 3. Task checklist
 
@@ -27,12 +27,12 @@ Package **Air Control** for one-click unsigned distribution via GitHub Actions:
 - [ ] Rewrite `README.md` following the 12-part structure
 
 ### Section 4: Supporting files
-- [ ] Create `LICENSE` (MIT)
-- [ ] Create `CONTRIBUTING.md`
-- [ ] Create `.github/ISSUE_TEMPLATE/bug_report.md` and `feature_request.md`
-- [ ] Create `.github/FUNDING.yml`
-- [ ] Create `docs/RELEASING.md`
-- [ ] Review/update `.gitignore` and document `models/hand_landmarker.task` decision
+- [x] Create `LICENSE` (MIT, Copyright 2026 `<GITHUB_USER>`)
+- [x] Create `CONTRIBUTING.md`
+- [x] Create `.github/ISSUE_TEMPLATE/bug_report.md` and `feature_request.md`
+- [x] Create `.github/FUNDING.yml` (`custom: ["<CHAI_URL>"]`)
+- [x] Create `docs/RELEASING.md`
+- [x] Review/update `.gitignore` (`dist/`, `node_modules/`, `.DS_Store`, `*.log`; `models/hand_landmarker.task` kept committed)
 
 ### Section 5: Optional in-app support link
 - [ ] Add unobtrusive `☕ Buy me a chai` link in Settings opening `<CHAI_URL>` via `shell.openExternal`
@@ -57,6 +57,7 @@ Package **Air Control** for one-click unsigned distribution via GitHub Actions:
 - `scripts/adhoc-sign.js` (created)
 - `main.js` (updated `resolveStaticAsset` for `app.asar.unpacked` and packaged dock icon guard)
 - `.github/workflows/release.yml` (created)
+- `LICENSE`, `CONTRIBUTING.md`, `.github/ISSUE_TEMPLATE/bug_report.md`, `.github/ISSUE_TEMPLATE/feature_request.md`, `.github/FUNDING.yml`, `docs/RELEASING.md` (created)
 
 ## 7. Blocked / needs user
 - Replace `<GITHUB_USER>`, `<REPO>`, and `<CHAI_URL>` placeholders before tagging `v1.0.0`.
@@ -64,9 +65,9 @@ Package **Air Control** for one-click unsigned distribution via GitHub Actions:
 - Make the GitHub repository public and test final `.exe` and `.dmg` installers on real Windows x64 and Apple Silicon hardware.
 
 ## 8. Next steps
-1. Complete Stage (c): create `LICENSE`, `CONTRIBUTING.md`, issue templates, `.github/FUNDING.yml`, `docs/RELEASING.md`, review `.gitignore`, update `docs/PROGRESS.md`, and commit.
-2. Complete Stage (d): rewrite `README.md`, update `docs/PROGRESS.md`, and commit.
-3. Complete Stage (e) & (f): add optional in-app support link in Settings, run final verification, update `docs/PROGRESS.md`, and commit.
+1. Complete Stage (d): rewrite `README.md` with verified claims and all 12 sections, update `docs/PROGRESS.md`, and commit.
+2. Complete Stage (e): add unobtrusive `☕ Buy me a chai` link in Settings opening `<CHAI_URL>` via `shell.openExternal`, update `docs/PROGRESS.md`, and commit.
+3. Complete Stage (f): run final `npm test`, YAML validation, and local `--dir` build checks, update `docs/PROGRESS.md`, and commit.
 
 ## 9. Last updated
-- 2026-11-28 20:54 IST — Stage (b) complete (`.github/workflows/release.yml` created & YAML-validated).
+- 2026-11-28 20:55 IST — Stage (c) complete (MIT license, contributing guide, issue templates, funding, releasing docs).
