@@ -14,10 +14,22 @@ let activeView = 'live'; // 'onboarding' | 'live' | 'practice' | 'gestures'
 // ---------- settings (persisted) ----------
 const KEY = 'air-control-settings-v7';
 const ONBOARD_KEY = 'air-control-onboarded-v2';
-const SETTINGS = { sensitivity: 0.75, pin: true };
-try { Object.assign(SETTINGS, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch { }
+const SETTINGS = { sensitivity: 0.75, pin: true, soundGesture: true, brightnessGesture: true };
+try {
+  const saved = JSON.parse(localStorage.getItem(KEY) || '{}');
+  Object.assign(SETTINGS, saved);
+  if (typeof saved.soundBrightness === 'boolean') {
+    if (saved.soundGesture === undefined) SETTINGS.soundGesture = saved.soundBrightness;
+    if (saved.brightnessGesture === undefined) SETTINGS.brightnessGesture = saved.soundBrightness;
+    delete SETTINGS.soundBrightness;
+  }
+} catch { }
+SETTINGS.soundGesture = SETTINGS.soundGesture !== false;
+SETTINGS.brightnessGesture = SETTINGS.brightnessGesture !== false;
 
 function applySettings() {
+  const soundOn = SETTINGS.soundGesture !== false;
+  const brightnessOn = SETTINGS.brightnessGesture !== false;
   if (engine) {
     engine.configure({
       sensitivity: SETTINGS.sensitivity,
@@ -25,6 +37,8 @@ function applySettings() {
       pinchClose: DEFAULTS.pinchClose,
       pinchOpen: Math.max(DEFAULTS.pinchOpen, DEFAULTS.pinchClose * 1.6),
       reelHoldMs: DEFAULTS.reelHoldMs,
+      volumeEnabled: soundOn,
+      brightnessEnabled: brightnessOn,
     });
   }
   bridge.setPinned(SETTINGS.pin);
@@ -45,6 +59,18 @@ sensEl.addEventListener('input', () => {
 $('pin').checked = SETTINGS.pin;
 $('pin').onchange = (e) => {
   SETTINGS.pin = e.target.checked;
+  applySettings();
+};
+
+$('sound-gesture').checked = SETTINGS.soundGesture;
+$('sound-gesture').onchange = (e) => {
+  SETTINGS.soundGesture = e.target.checked;
+  applySettings();
+};
+
+$('brightness-gesture').checked = SETTINGS.brightnessGesture;
+$('brightness-gesture').onchange = (e) => {
+  SETTINGS.brightnessGesture = e.target.checked;
   applySettings();
 };
 
@@ -743,6 +769,7 @@ $('gestures-back').onclick = () => setView('live');
 // ---------- engine wiring ----------
 function makeEngine() {
   engine = new GestureEngine((ev) => {
+    if (ev.type === 'knob' && ((ev.target === 'volume' && !SETTINGS.soundGesture) || (ev.target === 'brightness' && !SETTINGS.brightnessGesture))) return;
     if (ev.type !== 'move') frameEvents.push(ev);
     if (activeView === 'practice') {
       handlePracticeEvent(ev);

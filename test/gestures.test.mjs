@@ -507,6 +507,53 @@ const rot = (lm, deg) => { const a = deg * Math.PI / 180, c = Math.cos(a), s = M
     const r = run(); r.wait(300, hand(C)); r.wait(300, volHand(90)); r.wait(300, hand({ ...C, fist: true }));
     ok(r.info().mode === 'clutch', 'a plain fist (thumb tucked) is still the clutch, not volume');
   }
+  {
+    const r = run();
+    r.eng.configure({ volumeEnabled: false, brightnessEnabled: false });
+    r.wait(300, hand(C)); r.wait(400, hand({ ...C, fist: true })); r.wait(1500, volHand(0));
+    ok(net(r.events, 'volume') === 0 && r.info().mode === 'clutch', 'disabling volume gesture ignores thumbs-up and keeps clutch');
+  }
+  {
+    const r = run();
+    r.eng.configure({ volumeEnabled: false, brightnessEnabled: false });
+    r.wait(300, hand(C)); r.wait(700, shakaHand(0));
+    ok(net(r.events, 'brightness') === 0 && r.info().mode === 'point', 'disabling brightness gesture ignores shaka pose');
+  }
+  {
+    const r = run();
+    r.wait(300, hand(C)); r.wait(400, hand({ ...C, fist: true })); r.wait(1000, volHand(0));
+    const before = knobs(r.events, 'volume').length;
+    r.eng.configure({ volumeEnabled: false, brightnessEnabled: false });
+    r.wait(600, volHand(0));
+    ok(before > 0 && knobs(r.events, 'volume').length === before && r.info().knob.target === null, 'turning off volume mid-gesture stops immediately');
+    r.eng.configure({ volumeEnabled: true, brightnessEnabled: true });
+    r.wait(400, hand({ ...C, fist: true })); r.wait(1000, volHand(0));
+    ok(knobs(r.events, 'volume').length > before, 're-enabling volume gesture allows volume control again');
+  }
+  {
+    const r = run();
+    r.wait(300, hand(C)); r.wait(500, shakaHand(0));
+    const before = knobs(r.events, 'brightness').length;
+    r.eng.configure({ volumeEnabled: false, brightnessEnabled: false });
+    r.wait(500, shakaHand(0));
+    ok(before > 0 && knobs(r.events, 'brightness').length === before && r.info().knob.target === null, 'turning off brightness mid-gesture stops immediately');
+  }
+  {
+    const r = run();
+    r.eng.configure({ volumeEnabled: false, brightnessEnabled: true });
+    r.wait(300, hand(C)); r.wait(400, hand({ ...C, fist: true })); r.wait(1200, volHand(0));
+    const volCount = knobs(r.events, 'volume').length;
+    r.wait(700, shakaHand(0));
+    ok(volCount === 0 && net(r.events, 'brightness') > 0, 'sound off + brightness on: volume ignored while brightness still works');
+  }
+  {
+    const r = run();
+    r.eng.configure({ volumeEnabled: true, brightnessEnabled: false });
+    r.wait(300, hand(C)); r.wait(700, shakaHand(0));
+    const briCount = knobs(r.events, 'brightness').length;
+    r.wait(400, hand({ ...C, fist: true })); r.wait(1200, volHand(0));
+    ok(briCount === 0 && net(r.events, 'volume') > 0, 'brightness off + sound on: brightness ignored while volume still works');
+  }
 
   // pinch click works when the whole hand is rotated and when the thumb/index differ in depth only
   for (const deg of [0, 40, 90, -90, 150, 180]) {

@@ -64,6 +64,8 @@ export const DEFAULTS = {
   freezeMs: 120,
   lostGraceMs: 200,
   // thumb gestures: FIST + thumb = volume, SHAKA + thumb = brightness. Thumb up = raise, down = lower.
+  volumeEnabled: true,
+  brightnessEnabled: true,
   thumbExtend: 0.48,       // thumb tip <-> index knuckle (palm lengths) to START ...
   thumbExtendStay: 0.36,   // ... and to KEEP the pose
   thumbStraight: 0.88,     // thumb straightness (tip-to-base / bone length sum) to start ...
@@ -139,6 +141,15 @@ export class GestureEngine {
   configure(opts) {
     Object.assign(this.o, opts);
     for (const f of [this.fx, this.fy]) { f.minCutoff = this.o.minCutoff; f.beta = this.o.beta; }
+    if (!this.o.volumeEnabled) {
+      this.volArmed = false; this.volTuckSince = 0; this.volFistLast = 0;
+      if (this.tpTarget === 'volume') {
+        this.tpKey = false; this.tpTarget = null; this.tpDir = 0; this.tpAcc = 0;
+      }
+    }
+    if (!this.o.brightnessEnabled && this.tpTarget === 'brightness') {
+      this.tpKey = false; this.tpTarget = null; this.tpDir = 0; this.tpAcc = 0;
+    }
   }
 
   _reset() {
@@ -292,68 +303,78 @@ export class GestureEngine {
     const [ri, rm, rr, rp] = ratios;
 
     // ---- thumb gestures: fist+thumb = volume, shaka+thumb = brightness ----
-    const tStay = this.tpKey;
-    // Thumb "out" is judged on shape, not on exact screen angle: it must be away from the index knuckle and
-    // reasonably straight (works however the hand is turned or tilted toward the camera). Direction is then
-    // simply whether it points above or below horizontal on screen.
-    const thumbExt = d(4, 5) / hs;
-    const boneSum = d(2, 3) + d(3, 4);
-    const thumbStraight = boneSum > 1e-6 ? d(2, 4) / boneSum : 0;
-    const tvx = (lm[4].x - lm[2].x) * aspect, tvy = lm[2].y - lm[4].y;      // tvy > 0: thumb points up on screen
-    const tlen = Math.hypot(tvx, tvy);
-    const tilt = tlen > 1e-6 ? tvy / tlen : 0;
-    const fistShape = ratios.every((r) => r < (tStay && this.tpTarget === 'volume' ? o.fistExit : o.fistEnter));
-    const sCurl = tStay ? o.shakaCurlStay : o.shakaCurl, sExt = tStay ? o.shakaExtendStay : o.shakaExtend;
-    const shakaShape = ri < sCurl && rm < sCurl && rr < sCurl && rp > sExt && rp > rr + 0.3;
-    const tlenR = tlen / hs, atilt = Math.abs(tilt);
-    const keepVol = tStay && this.tpTarget === 'volume', keepBri = tStay && this.tpTarget === 'brightness';
-    // brightness (shaka): the original, fairly forgiving thumb test
-    const thumbOutShaka = thumbExt > (keepBri ? o.thumbExtendStay : o.thumbExtend) &&
-      thumbStraight > (keepBri ? o.thumbStraightStay : o.thumbStraight) &&
-      tlenR > 0.22 && atilt > (keepBri ? o.thumbTiltStay : o.thumbTilt);
-    // volume (fist): ALWAYS strict (not only while paused) so a closing/resting hand with a half-extended or
-    // sideways thumb can't trip it. Needs a long, straight, near-vertical thumb.
-    const thumbOutVolume = thumbExt > (keepVol ? o.thumbFistExtendStay : o.thumbFistExtend) &&
-      thumbStraight > (keepVol ? o.thumbStraightStay : o.thumbFistStraight) &&
-      tlenR > (keepVol ? o.thumbFistLen * 0.75 : o.thumbFistLen) &&
-      atilt > (tilt < 0
-        ? (keepVol ? o.thumbFistDownTiltStay : o.thumbFistDownTilt)
-        : (keepVol ? o.thumbFistTiltStay : o.thumbFistTilt));
-    // Volume needs a formed fist first (held ~0.25 s), so a hand passing through poses can't trip it.
-    const fistLoose = ratios.every((r) => r < o.fistExit);
-    if (fistLoose && !this.pinched) {
-      if (!this.volTuckSince) this.volTuckSince = t;
-      if (t - this.volTuckSince >= o.volFistMs) this.volArmed = true;
-      this.volFistLast = t;
+    const volOn = !!o.volumeEnabled, briOn = !!o.brightnessEnabled;
+    if (volOn || briOn) {
+      const tStay = this.tpKey;
+      // Thumb "out" is judged on shape, not on exact screen angle: it must be away from the index knuckle and
+      // reasonably straight (works however the hand is turned or tilted toward the camera). Direction is then
+      // simply whether it points above or below horizontal on screen.
+      const thumbExt = d(4, 5) / hs;
+      const boneSum = d(2, 3) + d(3, 4);
+      const thumbStraight = boneSum > 1e-6 ? d(2, 4) / boneSum : 0;
+      const tvx = (lm[4].x - lm[2].x) * aspect, tvy = lm[2].y - lm[4].y;      // tvy > 0: thumb points up on screen
+      const tlen = Math.hypot(tvx, tvy);
+      const tilt = tlen > 1e-6 ? tvy / tlen : 0;
+      const fistShape = ratios.every((r) => r < (tStay && this.tpTarget === 'volume' ? o.fistExit : o.fistEnter));
+      const sCurl = tStay ? o.shakaCurlStay : o.shakaCurl, sExt = tStay ? o.shakaExtendStay : o.shakaExtend;
+      const shakaShape = ri < sCurl && rm < sCurl && rr < sCurl && rp > sExt && rp > rr + 0.3;
+      const tlenR = tlen / hs, atilt = Math.abs(tilt);
+      const keepVol = tStay && this.tpTarget === 'volume', keepBri = tStay && this.tpTarget === 'brightness';
+      // brightness (shaka): the original, fairly forgiving thumb test
+      const thumbOutShaka = briOn && thumbExt > (keepBri ? o.thumbExtendStay : o.thumbExtend) &&
+        thumbStraight > (keepBri ? o.thumbStraightStay : o.thumbStraight) &&
+        tlenR > 0.22 && atilt > (keepBri ? o.thumbTiltStay : o.thumbTilt);
+      // volume (fist): ALWAYS strict (not only while paused) so a closing/resting hand with a half-extended or
+      // sideways thumb can't trip it. Needs a long, straight, near-vertical thumb.
+      const thumbOutVolume = volOn && thumbExt > (keepVol ? o.thumbFistExtendStay : o.thumbFistExtend) &&
+        thumbStraight > (keepVol ? o.thumbStraightStay : o.thumbFistStraight) &&
+        tlenR > (keepVol ? o.thumbFistLen * 0.75 : o.thumbFistLen) &&
+        atilt > (tilt < 0
+          ? (keepVol ? o.thumbFistDownTiltStay : o.thumbFistDownTilt)
+          : (keepVol ? o.thumbFistTiltStay : o.thumbFistTilt));
+      // Volume needs a formed fist first (held ~0.25 s), so a hand passing through poses can't trip it.
+      if (volOn) {
+        const fistLoose = ratios.every((r) => r < o.fistExit);
+        if (fistLoose && !this.pinched) {
+          if (!this.volTuckSince) this.volTuckSince = t;
+          if (t - this.volTuckSince >= o.volFistMs) this.volArmed = true;
+          this.volFistLast = t;
+        } else {
+          this.volTuckSince = 0;
+          if (t - this.volFistLast > o.volDisarmMs) this.volArmed = false;
+        }
+      } else {
+        this.volArmed = false; this.volTuckSince = 0;
+      }
+      const rawT = this.pinched ? null
+        : (briOn && shakaShape && thumbOutShaka) ? 'brightness'
+          : (volOn && !shakaShape && fistShape && this.volArmed && thumbOutVolume) ? 'volume' : null;
+      if (rawT) {
+        const dir = tilt > 0 ? 1 : -1;
+        if (!this.tpKey || rawT !== this.tpTarget || dir !== this.tpDir) {
+          this.tpKey = true; this.tpTarget = rawT; this.tpDir = dir;
+          this.tpSince = t; this.tpT = t; this.tpAcc = 0;
+          this.tpHold = rawT === 'volume' ? o.thumbFistHoldMs : o.thumbHoldMs;
+        }
+        this.tpLast = t;
+        const dt = Math.min((t - this.tpT) / 1000, 0.1); this.tpT = t;
+        if (t - this.tpSince >= this.tpHold) {
+          this.tpAcc += dir * o.thumbRate * dt;
+          const steps = Math.trunc(this.tpAcc);
+          if (steps !== 0) { this.tpAcc -= steps; this.emit({ type: 'knob', target: rawT, amount: steps }); }
+        }
+      } else if (this.tpKey) {
+        const armed = t - this.tpSince >= this.tpHold;
+        // Not yet started changing (still in the hold-to-confirm window): ANY break cancels it, so random
+        // flickers can't add up to an activation. Once active, tolerate short flicker.
+        if (!armed || t - this.tpLast > o.thumbDropMs) {
+          this.tpKey = false; this.tpTarget = null; this.tpDir = 0; this.tpAcc = 0;
+          if (armed) this.freezeUntil = t + o.freezeMs;
+        }
+      }
     } else {
-      this.volTuckSince = 0;
-      if (t - this.volFistLast > o.volDisarmMs) this.volArmed = false;
-    }
-    const rawT = this.pinched ? null
-      : (shakaShape && thumbOutShaka) ? 'brightness'
-        : (!shakaShape && fistShape && this.volArmed && thumbOutVolume) ? 'volume' : null;
-    if (rawT) {
-      const dir = tilt > 0 ? 1 : -1;
-      if (!this.tpKey || rawT !== this.tpTarget || dir !== this.tpDir) {
-        this.tpKey = true; this.tpTarget = rawT; this.tpDir = dir;
-        this.tpSince = t; this.tpT = t; this.tpAcc = 0;
-        this.tpHold = rawT === 'volume' ? o.thumbFistHoldMs : o.thumbHoldMs;
-      }
-      this.tpLast = t;
-      const dt = Math.min((t - this.tpT) / 1000, 0.1); this.tpT = t;
-      if (t - this.tpSince >= this.tpHold) {
-        this.tpAcc += dir * o.thumbRate * dt;
-        const steps = Math.trunc(this.tpAcc);
-        if (steps !== 0) { this.tpAcc -= steps; this.emit({ type: 'knob', target: rawT, amount: steps }); }
-      }
-    } else if (this.tpKey) {
-      const armed = t - this.tpSince >= this.tpHold;
-      // Not yet started changing (still in the hold-to-confirm window): ANY break cancels it, so random
-      // flickers can't add up to an activation. Once active, tolerate short flicker.
-      if (!armed || t - this.tpLast > o.thumbDropMs) {
-        this.tpKey = false; this.tpTarget = null; this.tpDir = 0; this.tpAcc = 0;
-        if (armed) this.freezeUntil = t + o.freezeMs;
-      }
+      this.volArmed = false; this.volTuckSince = 0;
+      this.tpKey = false; this.tpTarget = null; this.tpDir = 0; this.tpAcc = 0;
     }
     const thumbPose = this.tpKey;
 
