@@ -13,7 +13,10 @@
 // Landmarks are MediaPipe's 21 points, normalized 0..1 in the camera image:
 //   0 wrist | 2 thumb mcp | 4 thumb tip | 5/9/13/17 knuckles | 8/12/16/20 index/middle/ring/pinky tips
 
-const dist = (a, b, asp) => Math.hypot((a.x - b.x) * asp, a.y - b.y);
+// Depth (z) counts, but less than x/y because MediaPipe's z is noisy. It is what makes pinches and curls
+// readable when the hand is turned or pointing toward the camera (the 2D picture alone then lies).
+const Z_WEIGHT = 0.6;
+const dist = (a, b, asp) => Math.hypot((a.x - b.x) * asp, a.y - b.y, ((a.z || 0) - (b.z || 0)) * asp * Z_WEIGHT);
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
 export const DEFAULTS = {
@@ -29,9 +32,9 @@ export const DEFAULTS = {
   resync: 0,               // 0 = pure relative/clutch behaviour (offset is kept)
   edgePull: 1,             // hand past the zone edge and still moving outward: spend the leftover offset (1 = cursor moves 2x there, 0 = off)
   // pinch = thumb tip <-> fingertip distance divided by palm length
-  pinchClose: 0.22,
-  pinchOpen: 0.40,
-  pinchFreeze: 0.38,
+  pinchClose: 0.30,        // was 0.22: fingertips no longer have to touch perfectly
+  pinchOpen: 0.52,
+  pinchFreeze: 0.46,
   pinchMargin: 0.05,
   pinchConfirmFrames: 2,
   releaseConfirmFrames: 2,
@@ -50,21 +53,28 @@ export const DEFAULTS = {
   reelDropMs: 150,
   reelFreezeMs: 120,
   // fist (clutch)
-  fistEnter: 1.10,
-  fistExit: 1.30,
+  fistEnter: 1.30,         // was 1.10: a loose fist counts, no need to clench
+  fistExit: 1.55,
+  fistTight: 1.10,         // strict curl, only used to stop a fist from turning into a click
   fistFrames: 3,
   glitchJump: 0.10,
   glitchMaxFrames: 3,
   freezeMs: 120,
   lostGraceMs: 200,
   // thumb gestures: FIST + thumb = volume, SHAKA + thumb = brightness. Thumb up = raise, down = lower.
-  thumbExtend: 0.80,       // thumb tip <-> index knuckle (palm lengths) to START ...
-  thumbExtendStay: 0.60,   // ... and to KEEP the pose
-  thumbTilt: 0.45,         // vertical thumb lean (palm lengths) to start ...
-  thumbTiltStay: 0.30,     // ... and to keep
-  thumbHoldMs: 150,        // hold this long before it starts changing
-  thumbDropMs: 150,        // pose may flicker this long
-  thumbRate: 6,            // steps per second while held (1 step ~ 2 %)
+  thumbExtend: 0.50,       // thumb tip <-> index knuckle (palm lengths) to START ...
+  thumbExtendStay: 0.38,   // ... and to KEEP the pose
+  thumbStraight: 0.72,     // thumb straightness (tip-to-base / bone length sum) to start ...
+  thumbStraightStay: 0.55, // ... and to keep
+  thumbTilt: 0.42,         // thumb direction: sin of its angle above/below horizontal (0.42 = ~25 deg) to start ...
+  thumbTiltStay: 0.22,     // ... and to keep (so it holds while your hand wobbles)
+  shakaCurl: 1.50,         // index/middle/ring must be curled below this (relative to knuckle distance) ...
+  shakaCurlStay: 1.70,     // ... and below this once active
+  shakaExtend: 1.40,       // pinky must be above this ...
+  shakaExtendStay: 1.20,   // ... and above this once active
+  thumbHoldMs: 90,         // hold this long before it starts changing
+  thumbDropMs: 260,        // pose may flicker this long
+  thumbRate: 8,            // steps per second while held (1 step ~ 2 %)
 };
 
 // Palm-centre anchor: none of these points move when fingers curl, hide, or pinch.
@@ -223,10 +233,13 @@ export class GestureEngine {
 
     const lm = hands[0];
     const d = (i, j) => dist(lm[i], lm[j], aspect);
-    const hs = Math.max(d(0, 9), 1e-4);                 // palm length
+    // Palm size, robust to hand rotation: wrist->middle knuckle shrinks when the fingers point at the camera,
+    // knuckle width shrinks when the hand is edge-on. Take whichever is currently larger.
+    const hs = Math.max(d(0, 9), d(5, 17) * 1.2, 1e-4);
     const dI = d(4, 8) / hs, dM = d(4, 12) / hs, dR = d(4, 16) / hs, dP = d(4, 20) / hs;
     const ratios = FINGERS.map(([tip, mcp]) => d(0, tip) / Math.max(d(0, mcp), 1e-4));
     const curledAll = ratios.every((r) => r < o.fistEnter);
+    const curledTight = ratios.every((r) => r < o.fistTight);
 
     // ---- palm anchor + glitch guard ----
     let ax = 0, ay = 0;
@@ -262,13 +275,22 @@ export class GestureEngine {
 
     // ---- thumb gestures: fist+thumb = volume, shaka+thumb = brightness ----
     const tStay = this.tpKey;
+    // Thumb "out" is judged on shape, not on exact screen angle: it must be away from the index knuckle and
+    // reasonably straight (works however the hand is turned or tilted toward the camera). Direction is then
+    // simply whether it points above or below horizontal on screen.
     const thumbExt = d(4, 5) / hs;
-    const tilt = (lm[2].y - lm[4].y) / hs;                 // > 0: thumb points up on screen
+    const boneSum = d(2, 3) + d(3, 4);
+    const thumbStraight = boneSum > 1e-6 ? d(2, 4) / boneSum : 0;
+    const tvx = (lm[4].x - lm[2].x) * aspect, tvy = lm[2].y - lm[4].y;      // tvy > 0: thumb points up on screen
+    const tlen = Math.hypot(tvx, tvy);
+    const tilt = tlen > 1e-6 ? tvy / tlen : 0;
     const thumbOut = thumbExt > (tStay ? o.thumbExtendStay : o.thumbExtend) &&
+      thumbStraight > (tStay ? o.thumbStraightStay : o.thumbStraight) &&
+      tlen / hs > 0.22 &&
       Math.abs(tilt) > (tStay ? o.thumbTiltStay : o.thumbTilt);
-    const tCurl = tStay ? o.reelCurlStay : o.reelCurl, tExt = tStay ? o.reelExtendStay : o.reelExtend;
     const fistShape = ratios.every((r) => r < (tStay ? o.fistExit : o.fistEnter));
-    const shakaShape = ri < tCurl && rm < tCurl && rr < tCurl && rp > tExt;
+    const sCurl = tStay ? o.shakaCurlStay : o.shakaCurl, sExt = tStay ? o.shakaExtendStay : o.shakaExtend;
+    const shakaShape = ri < sCurl && rm < sCurl && rr < sCurl && rp > sExt && rp > rr + 0.3;
     const rawT = (this.pinched || !thumbOut) ? null : fistShape ? 'volume' : shakaShape ? 'brightness' : null;
     if (rawT) {
       const dir = tilt > 0 ? 1 : -1;
@@ -321,7 +343,7 @@ export class GestureEngine {
     // ---- clutch (fist). A fist with the thumb out is volume, not clutch. ----
     if (thumbPose) { this.fist = false; this.fistFrames = 0; }
     else if (!this.fist) {
-      this.fistFrames = (!this.pinched && curledAll) ? this.fistFrames + 1 : 0;
+      this.fistFrames = (!this.pinched && curledAll && !(dI < o.pinchClose && this.candKind)) ? this.fistFrames + 1 : 0;
       if (this.fistFrames >= o.fistFrames) this.fist = true;
     } else if (ratios[0] > o.fistExit || ratios[1] > o.fistExit) {
       this.fist = false;
@@ -350,7 +372,7 @@ export class GestureEngine {
       if (dP + o.pinchMargin < best) { kind = 'right'; best = dP; }
       // thumb resting on the middle / ring finger is not a click (it must not fall through to left click)
       const otherWins = kind === 'left' && (dM + o.pinchMargin < dI || dR + o.pinchMargin < dI);
-      const blocked = this.fist || curledAll || reelPose || !!rawKind || thumbPose || otherWins;
+      const blocked = this.fist || curledTight || reelPose || !!rawKind || thumbPose || otherWins;
       if (!blocked && best < closeThr) {
         this.pinchFrames = kind === this.candKind ? this.pinchFrames + 1 : 1;
         this.candKind = kind;

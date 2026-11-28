@@ -2,7 +2,7 @@
 // Tests: palm tracking, fist clutch, thumb+index click/drag, thumb+pinky right click, middle/ring pinch ignored.
 import { GestureEngine } from '../renderer/gestures.mjs';
 
-// pinch (thumb <-> INDEX tip): false (open), 'near' (~0.25 palm lengths), true (touching, ~0.11)
+// pinch (thumb <-> INDEX tip): false (open), 'near' (~0.5 palm lengths), true (touching, ~0.11)
 // pinch: 'middle' puts the thumb on the MIDDLE tip instead (must NOT press)
 function hand({ cx = 0.5, cy = 0.6, index = 'ext', middle = 'ext', ring = 'ext', pinky = 'ext', pinch = false, fist = false }) {
   if (fist) { index = middle = ring = pinky = 'curl'; }
@@ -26,13 +26,15 @@ function hand({ cx = 0.5, cy = 0.6, index = 'ext', middle = 'ext', ring = 'ext',
   if (pinch === true) {
     lm[4] = P(lm[8].x + 0.008, lm[8].y + 0.008);      // ~0.113 palm lengths (touching)
   } else if (pinch === 'near') {
-    lm[4] = P(lm[8].x - 0.025, lm[8].y);              // ~0.25 palm lengths (slightly close, NOT touching)
+    lm[4] = P(lm[8].x - 0.05, lm[8].y);               // ~0.5 palm lengths (clearly apart, NOT touching)
   } else if (pinch === 'middle') {
     lm[4] = P(lm[12].x + 0.008, lm[12].y + 0.008);
   } else if (pinch === 'ring') {
     lm[4] = P(lm[16].x + 0.008, lm[16].y + 0.008);
   } else if (pinch === 'pinky') {
     lm[4] = P(lm[20].x + 0.008, lm[20].y + 0.008);
+  } else if (fist) {
+    lm[4] = P(cx - 0.03, cy - 0.10);                  // thumb tucked across the fingers
   } else {
     lm[4] = P(cx - 0.11, cy - 0.08);                  // open
   }
@@ -419,6 +421,89 @@ const rot = (lm, deg) => { const a = deg * Math.PI / 180, c = Math.cos(a), s = M
     for (let x = 0; x <= 1900; x += 50) r.wait(32, at(x, 0));
     const mv = r.events.filter(e => e.type === 'move');
     ok(mv.every(e => e.x >= 0 && e.x <= SCREEN.w - 1 && e.y >= 0 && e.y <= SCREEN.h - 1), 'cursor always stays inside the screen');
+  }
+}
+
+// ---------- thumb gestures (volume / brightness) + click, at many hand angles ----------
+{
+  const knobs = (ev, target) => ev.filter(e => e.type === 'knob' && e.target === target);
+  const net = (ev, target) => knobs(ev, target).reduce((a, e) => a + e.amount, 0);
+  // rotate a hand about the wrist (screen angle, radians; aspect 1)
+  const rot = (lm, a) => lm.map(p => {
+    const w = lm[0], dx = p.x - w.x, dy = p.y - w.y;
+    return { x: w.x + dx * Math.cos(a) - dy * Math.sin(a), y: w.y + dx * Math.sin(a) + dy * Math.cos(a), z: p.z };
+  });
+  // thumb straight out of the fist, pointing `deg` degrees from straight-up (positive = toward screen right)
+  const withThumb = (lm, deg, len = 0.045) => {
+    const a = deg * Math.PI / 180; lm[2] = { x: lm[2].x - 0.015, y: lm[2].y }; const b = lm[2];
+    const q = (k) => ({ x: b.x + Math.sin(a) * len * k, y: b.y - Math.cos(a) * len * k });
+    lm[3] = q(1); lm[4] = q(2); return lm;
+  };
+  const volHand = (deg, loose = false) => {
+    const lm = hand({ ...C, fist: true });
+    if (loose) for (const m of [8, 12, 16, 20]) lm[m] = { x: lm[m].x, y: lm[m].y - 0.035 };   // loosely curled, not clenched
+    return withThumb(lm, deg);
+  };
+  const shakaHand = (deg) => withThumb(hand({ ...C, index: 'curl', middle: 'curl', ring: 'curl', pinky: 'ext' }), deg);
+
+  for (const deg of [0, -20, -30, -55, -60]) {
+    const r = run(); r.wait(300, hand(C)); r.wait(700, volHand(deg));
+    ok(net(r.events, 'volume') > 0, `thumbs-up ${deg} deg from vertical raises volume`);
+  }
+  for (const deg of [180, 150, -150, 125, -125]) {
+    const r = run(); r.wait(300, hand(C)); r.wait(700, volHand(deg));
+    ok(net(r.events, 'volume') < 0, `thumbs-down ${deg} deg lowers volume`);
+  }
+  {
+    const r = run(); r.wait(300, hand(C)); r.wait(700, volHand(0, true));
+    ok(net(r.events, 'volume') > 0, 'loose (un-clenched) fist + thumb up still raises volume');
+  }
+  {
+    const r = run(); r.wait(300, hand(C)); r.wait(700, volHand(90));
+    ok(net(r.events, 'volume') === 0, 'thumb pointing sideways does nothing');
+  }
+  {
+    const r = run(); r.wait(300, hand(C)); r.wait(700, volHand(0));
+    const n = net(r.events, 'volume'); r.wait(300, volHand(10)); r.wait(300, volHand(-8));
+    ok(net(r.events, 'volume') > n, 'volume keeps rising while the thumb wobbles slightly');
+  }
+
+  for (const deg of [0, -20, -30, -55, -60]) {
+    const r = run(); r.wait(300, hand(C)); r.wait(700, shakaHand(deg));
+    ok(net(r.events, 'brightness') > 0, `shaka thumb-up ${deg} deg raises brightness`);
+  }
+  for (const deg of [180, 150, -150, 125, -125]) {
+    const r = run(); r.wait(300, hand(C)); r.wait(700, shakaHand(deg));
+    ok(net(r.events, 'brightness') < 0, `shaka thumb-down ${deg} deg lowers brightness`);
+  }
+  {
+    const r = run(); r.wait(300, hand(C)); r.wait(700, shakaHand(0));
+    ok(net(r.events, 'volume') === 0 && net(r.events, 'brightness') > 0, 'shaka controls brightness, not volume');
+  }
+  {
+    const r = run(); r.wait(300, hand(C)); r.wait(300, volHand(90)); r.wait(300, hand({ ...C, fist: true }));
+    ok(r.info().mode === 'clutch', 'a plain fist (thumb tucked) is still the clutch, not volume');
+  }
+
+  // pinch click works when the whole hand is rotated and when the thumb/index differ in depth only
+  for (const deg of [0, 40, 90, -90, 150, 180]) {
+    const r = run(); r.wait(300, hand(C));
+    r.wait(200, rot(hand({ ...C, pinch: true }), deg * Math.PI / 180));
+    const down = count(r.events, 'down');
+    r.wait(200, rot(hand(C), deg * Math.PI / 180));
+    ok(down === 1 && count(r.events, 'up') === 1, `pinch click works with the hand rotated ${deg} deg`);
+  }
+  { // slightly loose pinch (~0.27 palm lengths) still clicks
+    const r = run(); r.wait(300, hand(C));
+    const lm = hand({ ...C, pinch: true }); lm[4] = { x: lm[8].x - 0.027, y: lm[8].y };
+    r.wait(200, lm); r.wait(200, hand(C));
+    ok(count(r.events, 'down') === 1 && count(r.events, 'up') === 1, 'a slightly loose pinch still clicks');
+  }
+  { // fingertips overlapping in the picture but far apart in depth are NOT a click
+    const r = run(); r.wait(300, hand(C));
+    const lm = hand({ ...C, pinch: true }).map(p => ({ ...p, z: 0 })); lm[4] = { ...lm[4], z: -0.12 };
+    r.wait(300, lm);
+    ok(count(r.events, 'down') === 0, 'tips overlapping in 2D but far apart in depth do not click');
   }
 }
 
