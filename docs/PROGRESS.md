@@ -84,7 +84,7 @@ All packaging, CI/CD release automation, open-source documentation, supporting G
 - [x] Step 2: Audit & harden `main.js` native load error handling, macOS permissions flow, and Info.plist / launch diagnostics
 - [x] Step 3: Add CI Mach-O, DMG mount, quarantine clear, and headless launch verification in `.github/workflows/release.yml`
 - [x] Step 4: Create & syntax-check `install-mac.sh` and `install-windows.ps1`
-- [ ] Step 5: Audit dependency licenses & create `THIRD_PARTY_NOTICES.md`
+- [x] Step 5: Audit dependency licenses & create `THIRD_PARTY_NOTICES.md`
 - [ ] Step 6: Verify zero runtime network calls & rewrite `README.md` with full Phase 2 structure
 - [ ] Step 7: Create `docs/MAC-DEBUG.md` and finalize documentation
 
@@ -107,5 +107,10 @@ All packaging, CI/CD release automation, open-source documentation, supporting G
   - Created `install-mac.sh` (Apple Silicon check, curl DMG download, hdiutil attach, install to `/Applications/Air Control.app`, `xattr -cr`, launch) and marked executable; verified `bash -n install-mac.sh` (`shellcheck` not installed).
   - Created `install-windows.ps1` (64-bit check, `Invoke-WebRequest`, `Unblock-File`, NSIS install, launch); verified exact per-user install path (`$LocalAppData\Programs\Air Control\Air Control.exe`) in `node_modules/app-builder-lib/templates/nsis/multiUser.nsh` and manually verified PS1 syntax (`pwsh` not installed).
 
+- **Stage 5 (License & Third-Party Notices)**:
+  - Kept MIT `LICENSE` (`Copyright (c) 2026 FaysArukattil`) and `package.json` `"license": "MIT"`.
+  - Scanned all 468 package versions in `node_modules`: zero copyleft dependencies; runtime dependencies (`electron` MIT, `@mediapipe/tasks-vision` Apache-2.0, `@nut-tree-fork/*` Apache-2.0 / MIT) all allow MIT-licensed redistribution.
+  - Created `THIRD_PARTY_NOTICES.md`.
+
 ## Phase 2 Next Steps
-1. Stage 5: Create `THIRD_PARTY_NOTICES.md` summarizing Electron, MediaPipe, and `@nut-tree-fork/nut-js` licenses and dependency audit, commit Stage 5.
+1. Stage 6: Restructure `README.md` with TOC, one-line installers, plain-English MIT license, Privacy verification, expanded FAQ, and `docs/MAC-DEBUG.md` link.
