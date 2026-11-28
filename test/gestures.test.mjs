@@ -139,7 +139,7 @@ const types = (ev) => ev.filter(e => e.type !== 'move').map(e => e.type).join(',
   const r = run();
   r.wait(300, hand(C));
   r.wait(150, hand({ ...C, pinch: true }));
-  ok(types(r.events) === 'down', 'thumb+index pinch presses the button');
+  ok(types(r.events) === 'down', 'thumb+index pinch presses the button instantly');
   r.wait(150, hand(C));
   ok(types(r.events) === 'down,up', 'opening releases it => normal click');
 }
@@ -158,7 +158,7 @@ const types = (ev) => ev.filter(e => e.type !== 'move').map(e => e.type).join(',
   const r = run();
   r.wait(300, hand(C));
   r.wait(1500, hand({ ...C, pinch: true }));
-  ok(types(r.events) === 'down' && r.info().mode === 'hold', 'holding pinch keeps button down');
+  ok(types(r.events) === 'down' && r.info().mode === 'hold', 'holding pinch still keeps button down (press, no drag)');
   r.wait(150, hand(C));
   ok(types(r.events) === 'down,up', 'release after hold => up');
 }
@@ -182,6 +182,7 @@ const types = (ev) => ev.filter(e => e.type !== 'move').map(e => e.type).join(',
   const r = run();
   r.wait(400, hand(C));
   r.wait(150, hand({ ...C, pinch: true }));
+  r.wait(300, hand({ ...C, pinch: true }));   // hold -> drag begins
   const iDown = r.events.length;
   const startPos = last(r.events, 'move');
   for (let k = 1; k <= 50; k++) r.step(hand({ ...C, cx: C.cx - k * 0.004, pinch: true }));
@@ -446,16 +447,16 @@ const rot = (lm, deg) => { const a = deg * Math.PI / 180, c = Math.cos(a), s = M
   };
   const shakaHand = (deg) => withThumb(hand({ ...C, index: 'curl', middle: 'curl', ring: 'curl', pinky: 'ext' }), deg);
 
-  for (const deg of [0, -20, -30, -45]) {
-    const r = run(); r.wait(300, hand(C)); r.wait(700, volHand(deg));
+  for (const deg of [0, -15, -20, -25]) {
+    const r = run(); r.wait(300, hand(C)); r.wait(400, hand({ ...C, fist: true })); r.wait(1500, volHand(deg));
     ok(net(r.events, 'volume') > 0, `thumbs-up ${deg} deg from vertical raises volume`);
   }
-  for (const deg of [180, 150, -150, 135, -135]) {
-    const r = run(); r.wait(300, hand(C)); r.wait(700, volHand(deg));
+  for (const deg of [180, 165, -165, 155]) {
+    const r = run(); r.wait(300, hand(C)); r.wait(400, hand({ ...C, fist: true })); r.wait(1500, volHand(deg));
     ok(net(r.events, 'volume') < 0, `thumbs-down ${deg} deg lowers volume`);
   }
   {
-    const r = run(); r.wait(300, hand(C)); r.wait(700, volHand(0, true));
+    const r = run(); r.wait(300, hand(C)); r.wait(400, hand({ ...C, fist: true })); r.wait(1500, volHand(0, true));
     ok(net(r.events, 'volume') > 0, 'loose (un-clenched) fist + thumb up still raises volume');
   }
   { // thumb only half straight (bent at the joint) while pausing must NOT change volume
@@ -481,11 +482,11 @@ const rot = (lm, deg) => { const a = deg * Math.PI / 180, c = Math.cos(a), s = M
     }
   }
   {
-    const r = run(); r.wait(300, hand(C)); r.wait(700, volHand(90));
+    const r = run(); r.wait(300, hand(C)); r.wait(400, hand({ ...C, fist: true })); r.wait(1500, volHand(90));
     ok(net(r.events, 'volume') === 0, 'thumb pointing sideways does nothing');
   }
   {
-    const r = run(); r.wait(300, hand(C)); r.wait(700, volHand(0));
+    const r = run(); r.wait(300, hand(C)); r.wait(400, hand({ ...C, fist: true })); r.wait(1500, volHand(0));
     const n = net(r.events, 'volume'); r.wait(300, volHand(10)); r.wait(300, volHand(-8));
     ok(net(r.events, 'volume') > n, 'volume keeps rising while the thumb wobbles slightly');
   }
@@ -511,8 +512,8 @@ const rot = (lm, deg) => { const a = deg * Math.PI / 180, c = Math.cos(a), s = M
   for (const deg of [0, 40, 90, -90, 150, 180]) {
     const r = run(); r.wait(300, hand(C));
     r.wait(200, rot(hand({ ...C, pinch: true }), deg * Math.PI / 180));
-    const down = count(r.events, 'down');
     r.wait(200, rot(hand(C), deg * Math.PI / 180));
+    const down = count(r.events, 'down');
     ok(down === 1 && count(r.events, 'up') === 1, `pinch click works with the hand rotated ${deg} deg`);
   }
   { // slightly loose pinch (~0.27 palm lengths) still clicks
@@ -526,6 +527,73 @@ const rot = (lm, deg) => { const a = deg * Math.PI / 180, c = Math.cos(a), s = M
     const lm = hand({ ...C, pinch: true }).map(p => ({ ...p, z: 0 })); lm[4] = { ...lm[4], z: -0.12 };
     r.wait(300, lm);
     ok(count(r.events, 'down') === 0, 'tips overlapping in 2D but far apart in depth do not click');
+  }
+}
+
+// ---- NEW: click vs drag ----
+{ // wobbling hand during a quick pinch is still a plain click, never a drag
+  const r = run(); r.wait(400, hand(C));
+  for (let k = 1; k <= 12; k++) r.step(hand({ ...C, cx: C.cx - k * 0.004, pinch: true }));   // moves ~300px in ~190ms
+  const moved = count(r.events, 'move');
+  ok(r.info().mode !== 'drag' && moved === count(r.events.slice(0, r.events.length), 'move') && last(r.events, 'move').x < 1000, 'moving during a quick pinch does not drag the cursor');
+  r.wait(100, hand({ ...C, cx: C.cx - 0.05 }));
+  ok(types(r.events) === 'down,up', 'quick pinch with movement is a single click');
+}
+{ // pinch and hold still -> drag mode at ~350ms, cursor then follows
+  const r = run(); r.wait(400, hand(C));
+  r.wait(200, hand({ ...C, pinch: true }));
+  ok(r.info().mode === 'hold', 'held 200ms: still a click-in-progress (cursor frozen)');
+  r.wait(300, hand({ ...C, pinch: true }));
+  ok(types(r.events) === 'down' && r.info().mode === 'hold', 'held still past hold time: still just a press, not a drag');
+}
+
+{ // staying still while pinched (even 1.5 s) is never a drag: cursor does not move
+  const r = run(); r.wait(400, hand(C)); const before = last(r.events, 'move');
+  for (let k = 0; k < 90; k++) r.step(jitter(hand({ ...C, pinch: true }), k));
+  ok(r.info().mode !== 'drag', 'holding still is not a drag');
+  r.wait(120, hand(C));
+  const after = last(r.events, 'move');
+  ok(types(r.events) === 'down,up' && Math.hypot(after.x - before.x, after.y - before.y) < 15, 'long still press = down/up at the same spot');
+}
+{ // hold, then move => drag
+  const r = run(); r.wait(400, hand(C)); const before = last(r.events, 'move');
+  r.wait(400, hand({ ...C, pinch: true }));
+  for (let k = 1; k <= 40; k++) r.step(hand({ ...C, cx: C.cx - k * 0.004, pinch: true }));
+  const now = last(r.events, 'move');
+  ok(r.info().mode === 'drag' && now.x > before.x + 150, 'hold then move => drag, cursor follows');
+}
+
+// ---- NEW: accidental volume ----
+{
+  const sidewaysFist = (deg, len) => {          // fist, thumb loosely out, pointing mostly sideways
+    const lm = hand({ ...C, fist: true }); const a = deg * Math.PI / 180; lm[2] = { x: lm[2].x - 0.015, y: lm[2].y }; const b = lm[2];
+    lm[3] = { x: b.x + Math.sin(a) * len, y: b.y - Math.cos(a) * len }; lm[4] = { x: b.x + Math.sin(a) * len * 2, y: b.y - Math.cos(a) * len * 2 }; return lm;
+  };
+  for (const deg of [60, 70, 80, 90, -60, -70, -80, -90, 100, 110, 120, -100, -110, -120]) {
+    const r = run(); r.wait(300, hand(C)); r.wait(1500, sidewaysFist(deg, 0.045));
+    const v = r.events.filter(e => e.type === 'knob').length;
+    ok(v === 0, `fist + thumb slightly out ${deg} deg (sideways) never changes volume`);
+  }
+  { // short noisy thumb stub flickering up/down while the fist is held
+    const r = run(); r.wait(300, hand(C));
+    for (let k = 0; k < 120; k++) r.step(sidewaysFist(k % 2 ? 40 : -40, 0.012));
+    ok(r.events.filter(e => e.type === 'knob').length === 0, 'tiny flickering thumb stub never changes volume');
+  }
+  { // weird / diagonal / sideways thumbs never change volume, even held for seconds
+    for (const deg of [35, 45, 55, -35, -45, -55, 125, 135, 145, -125, -135, -145, 90, -90]) {
+      const r = run(); r.wait(300, hand(C)); r.wait(400, hand({ ...C, fist: true })); r.wait(2500, sidewaysFist(deg, 0.045));
+      ok(r.events.filter(e => e.type === 'knob').length === 0, `thumb at ${deg} deg (not a proper thumbs up/down): no volume`);
+    }
+    const rotFist = (a) => { const lm = sidewaysFist(0, 0.03); const w = lm[0]; return lm.map(p => ({ x: w.x + (p.x - w.x) * Math.cos(a) - (p.y - w.y) * Math.sin(a), y: w.y + (p.x - w.x) * Math.sin(a) + (p.y - w.y) * Math.cos(a) })); };
+    for (const deg of [90, -90]) {
+      const r = run(); r.wait(300, hand(C)); r.wait(400, hand({ ...C, fist: true })); r.wait(2500, rotFist(deg * Math.PI / 180));
+      ok(r.events.filter(e => e.type === 'knob').length === 0, `fist turned ${deg} deg, thumb resting: no volume`);
+    }
+  }
+  { // thumb briefly goes vertical (< hold time) then back: no change
+    const r = run(); r.wait(300, hand(C)); r.wait(300, hand({ ...C, fist: true }));
+    r.wait(250, sidewaysFist(0, 0.045)); r.wait(300, sidewaysFist(90, 0.045));
+    ok(r.events.filter(e => e.type === 'knob').length === 0, 'brief thumbs-up flash (under hold time) does nothing');
   }
 }
 

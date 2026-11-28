@@ -33,12 +33,14 @@ export const DEFAULTS = {
   edgePull: 1,             // hand past the zone edge and still moving outward: spend the leftover offset (1 = cursor moves 2x there, 0 = off)
   // pinch = thumb tip <-> fingertip distance divided by palm length
   pinchClose: 0.30,        // was 0.22: fingertips no longer have to touch perfectly
-  pinchOpen: 0.52,
+  pinchOpen: 0.45,         // was 0.52: fingers parting a little ends the press, so taps never get 'stuck' into a drag
   pinchFreeze: 0.46,
   pinchMargin: 0.05,
   pinchConfirmFrames: 2,
   releaseConfirmFrames: 2,
-  dragStartPx: 35,
+  dragReleaseFrames: 3,    // while dragging, parting needs 3 frames, so one noisy frame can't drop the item
+  dragHoldMs: 300,         // drag needs the pinch held at least this long ...
+  dragMovePx: 45,          // ... AND the hand to actually move this far while held. Just staying (even long) never drags.
   rightClickMaxMs: 900,
   // reels
   reelExtend: 1.45,
@@ -72,11 +74,19 @@ export const DEFAULTS = {
   shakaCurlStay: 1.70,     // ... and below this once active
   shakaExtend: 1.28,       // pinky must be above this ...
   shakaExtendStay: 1.12,   // ... and above this once active
-  thumbFistStraight: 0.948, // while PAUSED (fist), starting volume needs a deliberately straight thumb ...
-  thumbFistExtend: 0.53,   // ... clear of the index knuckle (works on 4:3 webcams too) ...
-  thumbFistTilt: 0.52,     // ... tilted up/down ...
-  thumbFistHoldMs: 260,    // ... and held longer than a casual pause flicker
-  thumbHoldMs: 120,        // hold this long before it starts changing
+  // VOLUME (fist + thumb) accepts ONLY a proper thumbs-up / thumbs-down: thumb straight, clear of the fist and
+  // pointing nearly straight up or down on screen (within ~30 deg of vertical). Sideways, diagonal and
+  // "weird" thumbs are ignored.
+  thumbFistExtend: 0.53,   // thumb tip clear of the index knuckle (palm lengths)
+  thumbFistExtendStay: 0.45,
+  thumbFistStraight: 0.948, // straight thumb (not bent at the joint)
+  thumbFistLen: 0.35,      // thumb long enough on screen (not a short noisy stub)
+  thumbFistTilt: 0.86,     // sin of angle above/below horizontal to START (0.86 = within ~31 deg of vertical)
+  thumbFistTiltStay: 0.68, // ... and to KEEP (within ~47 deg), so it holds while the hand wobbles
+  thumbFistHoldMs: 500,    // held steadily this long; any break before it starts cancels it
+  volFistMs: 250,          // a fist must already be formed this long before a thumbs-up/down can start volume
+  volDisarmMs: 400,        // opening the hand for this long resets that
+  thumbHoldMs: 120,        // brightness (shaka): hold this long before it starts changing
   thumbDropMs: 260,        // pose may flicker this long
   thumbRate: 8,            // steps per second while held (1 step ~ 2 %)
 };
@@ -147,6 +157,7 @@ export class GestureEngine {
     this.reelFired = false;
     this.reelLastFire = -1e9;
     this.reelLastTick = 0;
+    this.volArmed = false; this.volTuckSince = 0; this.volFistLast = 0;
     this.tpKey = false; this.tpTarget = null; this.tpDir = 0;
     this.tpSince = 0; this.tpHold = 0; this.tpLast = 0; this.tpT = 0; this.tpAcc = 0;
     this.candKind = null;
@@ -288,22 +299,40 @@ export class GestureEngine {
     const tvx = (lm[4].x - lm[2].x) * aspect, tvy = lm[2].y - lm[4].y;      // tvy > 0: thumb points up on screen
     const tlen = Math.hypot(tvx, tvy);
     const tilt = tlen > 1e-6 ? tvy / tlen : 0;
-    // Pause (fist) wins ties: when already paused, taking over needs a much more deliberate thumb.
-    const strict = this.fist && !tStay;
-    const thumbOut = thumbExt > (tStay ? o.thumbExtendStay : strict ? o.thumbFistExtend : o.thumbExtend) &&
-      thumbStraight > (tStay ? o.thumbStraightStay : strict ? o.thumbFistStraight : o.thumbStraight) &&
-      tlen / hs > 0.22 &&
-      Math.abs(tilt) > (tStay ? o.thumbTiltStay : strict ? o.thumbFistTilt : o.thumbTilt);
     const fistShape = ratios.every((r) => r < (tStay && this.tpTarget === 'volume' ? o.fistExit : o.fistEnter));
     const sCurl = tStay ? o.shakaCurlStay : o.shakaCurl, sExt = tStay ? o.shakaExtendStay : o.shakaExtend;
     const shakaShape = ri < sCurl && rm < sCurl && rr < sCurl && rp > sExt && rp > rr + 0.3;
-    const rawT = (this.pinched || !thumbOut) ? null : shakaShape ? 'brightness' : fistShape ? 'volume' : null;
+    const tlenR = tlen / hs, atilt = Math.abs(tilt);
+    const keepVol = tStay && this.tpTarget === 'volume', keepBri = tStay && this.tpTarget === 'brightness';
+    // brightness (shaka): the original, fairly forgiving thumb test
+    const thumbOutShaka = thumbExt > (keepBri ? o.thumbExtendStay : o.thumbExtend) &&
+      thumbStraight > (keepBri ? o.thumbStraightStay : o.thumbStraight) &&
+      tlenR > 0.22 && atilt > (keepBri ? o.thumbTiltStay : o.thumbTilt);
+    // volume (fist): ALWAYS strict (not only while paused) so a closing/resting hand with a half-extended or
+    // sideways thumb can't trip it. Needs a long, straight, near-vertical thumb.
+    const thumbOutVolume = thumbExt > (keepVol ? o.thumbFistExtendStay : o.thumbFistExtend) &&
+      thumbStraight > (keepVol ? o.thumbStraightStay : o.thumbFistStraight) &&
+      tlenR > (keepVol ? o.thumbFistLen * 0.75 : o.thumbFistLen) &&
+      atilt > (keepVol ? o.thumbFistTiltStay : o.thumbFistTilt);
+    // Volume needs a formed fist first (held ~0.25 s), so a hand passing through poses can't trip it.
+    const fistLoose = ratios.every((r) => r < o.fistExit);
+    if (fistLoose && !this.pinched) {
+      if (!this.volTuckSince) this.volTuckSince = t;
+      if (t - this.volTuckSince >= o.volFistMs) this.volArmed = true;
+      this.volFistLast = t;
+    } else {
+      this.volTuckSince = 0;
+      if (t - this.volFistLast > o.volDisarmMs) this.volArmed = false;
+    }
+    const rawT = this.pinched ? null
+      : (shakaShape && thumbOutShaka) ? 'brightness'
+        : (!shakaShape && fistShape && this.volArmed && thumbOutVolume) ? 'volume' : null;
     if (rawT) {
       const dir = tilt > 0 ? 1 : -1;
       if (!this.tpKey || rawT !== this.tpTarget || dir !== this.tpDir) {
         this.tpKey = true; this.tpTarget = rawT; this.tpDir = dir;
         this.tpSince = t; this.tpT = t; this.tpAcc = 0;
-        this.tpHold = this.fist ? o.thumbFistHoldMs : o.thumbHoldMs;
+        this.tpHold = rawT === 'volume' ? o.thumbFistHoldMs : o.thumbHoldMs;
       }
       this.tpLast = t;
       const dt = Math.min((t - this.tpT) / 1000, 0.1); this.tpT = t;
@@ -312,9 +341,14 @@ export class GestureEngine {
         const steps = Math.trunc(this.tpAcc);
         if (steps !== 0) { this.tpAcc -= steps; this.emit({ type: 'knob', target: rawT, amount: steps }); }
       }
-    } else if (this.tpKey && t - this.tpLast > o.thumbDropMs) {
-      this.tpKey = false; this.tpTarget = null; this.tpDir = 0; this.tpAcc = 0;
-      this.freezeUntil = t + o.freezeMs;
+    } else if (this.tpKey) {
+      const armed = t - this.tpSince >= this.tpHold;
+      // Not yet started changing (still in the hold-to-confirm window): ANY break cancels it, so random
+      // flickers can't add up to an activation. Once active, tolerate short flicker.
+      if (!armed || t - this.tpLast > o.thumbDropMs) {
+        this.tpKey = false; this.tpTarget = null; this.tpDir = 0; this.tpAcc = 0;
+        if (armed) this.freezeUntil = t + o.freezeMs;
+      }
     }
     const thumbPose = this.tpKey;
 
@@ -366,7 +400,7 @@ export class GestureEngine {
 
     if (this.pinched) {
       this.openFrames = distOf[this.kind] > openThr ? this.openFrames + 1 : 0;
-      if (this.openFrames >= o.releaseConfirmFrames) {
+      if (this.openFrames >= (this.dragging ? o.dragReleaseFrames : o.releaseConfirmFrames)) {
         const kind = this.kind;
         this.pinched = false; this.kind = null; this.dragging = false; this.pressPos = null;
         this.pinchFrames = 0; this.openFrames = 0; this.candKind = null;
@@ -390,13 +424,16 @@ export class GestureEngine {
         this.pressPos = { x: this.pos.x, y: this.pos.y };
         this.pressT = t;
         if (!this.cf) this._follow(this.pos);
-        if (kind === 'left') this.emit({ type: 'down' });
+        if (kind === 'left') this.emit({ type: 'down' });   // pressed instantly, exactly like a mouse button
       }
     }
 
-    // left-hold + enough hand travel -> drag (cursor continues from where it is)
-    if (this.kind === 'left' && !this.dragging && this.pressPos &&
-      Math.hypot(this.pos.x - this.pressPos.x, this.pos.y - this.pressPos.y) > o.dragStartPx) {
+    // Left pinch works like a real mouse button: DOWN the instant you pinch, UP when you release.
+    //  - stay still / release => click (cursor frozen the whole time, lands exactly where aimed)
+    //  - hold >= dragHoldMs AND move the hand => drag (cursor follows from where it is)
+    //  - moving before dragHoldMs, or holding without moving, is never a drag.
+    if (this.kind === 'left' && !this.dragging && this.pressPos && t - this.pressT >= o.dragHoldMs &&
+      Math.hypot(this.pos.x - this.pressPos.x, this.pos.y - this.pressPos.y) > o.dragMovePx) {
       this.dragging = true;
       this._rebase();
     }
