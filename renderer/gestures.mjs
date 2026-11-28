@@ -62,17 +62,21 @@ export const DEFAULTS = {
   freezeMs: 120,
   lostGraceMs: 200,
   // thumb gestures: FIST + thumb = volume, SHAKA + thumb = brightness. Thumb up = raise, down = lower.
-  thumbExtend: 0.50,       // thumb tip <-> index knuckle (palm lengths) to START ...
-  thumbExtendStay: 0.38,   // ... and to KEEP the pose
-  thumbStraight: 0.72,     // thumb straightness (tip-to-base / bone length sum) to start ...
-  thumbStraightStay: 0.55, // ... and to keep
-  thumbTilt: 0.42,         // thumb direction: sin of its angle above/below horizontal (0.42 = ~25 deg) to start ...
+  thumbExtend: 0.60,       // thumb tip <-> index knuckle (palm lengths) to START ...
+  thumbExtendStay: 0.45,   // ... and to KEEP the pose
+  thumbStraight: 0.93,     // thumb straightness (tip-to-base / bone length sum) to start ...
+  thumbStraightStay: 0.85, // ... and to keep
+  thumbTilt: 0.50,         // thumb direction: sin of its angle above/below horizontal (0.42 = ~25 deg) to start ...
   thumbTiltStay: 0.22,     // ... and to keep (so it holds while your hand wobbles)
   shakaCurl: 1.50,         // index/middle/ring must be curled below this (relative to knuckle distance) ...
   shakaCurlStay: 1.70,     // ... and below this once active
   shakaExtend: 1.40,       // pinky must be above this ...
   shakaExtendStay: 1.20,   // ... and above this once active
-  thumbHoldMs: 90,         // hold this long before it starts changing
+  thumbFistStraight: 0.97, // while PAUSED (fist), starting volume/brightness needs an even straighter thumb ...
+  thumbFistExtend: 0.80,   // ... that sticks out further ...
+  thumbFistTilt: 0.62,     // ... and points clearly up/down (~38 deg off horizontal) ...
+  thumbFistHoldMs: 450,    // ... and is held longer. A relaxed, half-out thumb in a fist just stays paused.
+  thumbHoldMs: 140,        // hold this long before it starts changing
   thumbDropMs: 260,        // pose may flicker this long
   thumbRate: 8,            // steps per second while held (1 step ~ 2 %)
 };
@@ -144,7 +148,7 @@ export class GestureEngine {
     this.reelLastFire = -1e9;
     this.reelLastTick = 0;
     this.tpKey = false; this.tpTarget = null; this.tpDir = 0;
-    this.tpSince = 0; this.tpLast = 0; this.tpT = 0; this.tpAcc = 0;
+    this.tpSince = 0; this.tpHold = 0; this.tpLast = 0; this.tpT = 0; this.tpAcc = 0;
     this.candKind = null;
     this.pinchFrames = 0;
     this.openFrames = 0;
@@ -284,10 +288,12 @@ export class GestureEngine {
     const tvx = (lm[4].x - lm[2].x) * aspect, tvy = lm[2].y - lm[4].y;      // tvy > 0: thumb points up on screen
     const tlen = Math.hypot(tvx, tvy);
     const tilt = tlen > 1e-6 ? tvy / tlen : 0;
-    const thumbOut = thumbExt > (tStay ? o.thumbExtendStay : o.thumbExtend) &&
-      thumbStraight > (tStay ? o.thumbStraightStay : o.thumbStraight) &&
+    // Pause (fist) wins ties: when already paused, taking over needs a much more deliberate thumb.
+    const strict = this.fist && !tStay;
+    const thumbOut = thumbExt > (tStay ? o.thumbExtendStay : strict ? o.thumbFistExtend : o.thumbExtend) &&
+      thumbStraight > (tStay ? o.thumbStraightStay : strict ? o.thumbFistStraight : o.thumbStraight) &&
       tlen / hs > 0.22 &&
-      Math.abs(tilt) > (tStay ? o.thumbTiltStay : o.thumbTilt);
+      Math.abs(tilt) > (tStay ? o.thumbTiltStay : strict ? o.thumbFistTilt : o.thumbTilt);
     const fistShape = ratios.every((r) => r < (tStay ? o.fistExit : o.fistEnter));
     const sCurl = tStay ? o.shakaCurlStay : o.shakaCurl, sExt = tStay ? o.shakaExtendStay : o.shakaExtend;
     const shakaShape = ri < sCurl && rm < sCurl && rr < sCurl && rp > sExt && rp > rr + 0.3;
@@ -297,10 +303,11 @@ export class GestureEngine {
       if (!this.tpKey || rawT !== this.tpTarget || dir !== this.tpDir) {
         this.tpKey = true; this.tpTarget = rawT; this.tpDir = dir;
         this.tpSince = t; this.tpT = t; this.tpAcc = 0;
+        this.tpHold = this.fist ? o.thumbFistHoldMs : o.thumbHoldMs;
       }
       this.tpLast = t;
       const dt = Math.min((t - this.tpT) / 1000, 0.1); this.tpT = t;
-      if (t - this.tpSince >= o.thumbHoldMs) {
+      if (t - this.tpSince >= this.tpHold) {
         this.tpAcc += dir * o.thumbRate * dt;
         const steps = Math.trunc(this.tpAcc);
         if (steps !== 0) { this.tpAcc -= steps; this.emit({ type: 'knob', target: rawT, amount: steps }); }

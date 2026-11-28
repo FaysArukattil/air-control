@@ -446,17 +446,39 @@ const rot = (lm, deg) => { const a = deg * Math.PI / 180, c = Math.cos(a), s = M
   };
   const shakaHand = (deg) => withThumb(hand({ ...C, index: 'curl', middle: 'curl', ring: 'curl', pinky: 'ext' }), deg);
 
-  for (const deg of [0, -20, -30, -55, -60]) {
+  for (const deg of [0, -20, -30, -45]) {
     const r = run(); r.wait(300, hand(C)); r.wait(700, volHand(deg));
     ok(net(r.events, 'volume') > 0, `thumbs-up ${deg} deg from vertical raises volume`);
   }
-  for (const deg of [180, 150, -150, 125, -125]) {
+  for (const deg of [180, 150, -150, 135, -135]) {
     const r = run(); r.wait(300, hand(C)); r.wait(700, volHand(deg));
     ok(net(r.events, 'volume') < 0, `thumbs-down ${deg} deg lowers volume`);
   }
   {
     const r = run(); r.wait(300, hand(C)); r.wait(700, volHand(0, true));
     ok(net(r.events, 'volume') > 0, 'loose (un-clenched) fist + thumb up still raises volume');
+  }
+  { // thumb only half straight (bent at the joint) while pausing must NOT change volume
+    const bent = (deg, ang) => {
+      const lm = volHand(deg), b = lm[2], a = ang * Math.PI / 180;
+      lm[3] = { x: b.x, y: b.y - 0.045 }; lm[4] = { x: b.x + Math.sin(a) * 0.045, y: b.y - 0.045 - Math.cos(a) * 0.045 }; return lm;
+    };
+    for (const ang of [60, -60, 90]) {
+      const r = run(); r.wait(300, hand(C)); r.wait(700, bent(0, ang));
+      ok(net(r.events, 'volume') === 0 && net(r.events, 'brightness') === 0, `thumb bent ${ang} deg at the joint does not change volume`);
+    }
+    const r = run(); r.wait(300, hand(C)); r.wait(500, hand({ ...C, fist: true })); r.wait(100, volHand(0)); r.wait(100, hand({ ...C, fist: true }));
+    ok(net(r.events, 'volume') === 0, 'thumb flicking out briefly while pausing does not change volume');
+  }
+  { // relaxed paused fist with a half-out, slightly bent thumb must stay paused, never change volume
+    const relaxed = (ang) => {
+      const lm = volHand(0), b = lm[2], a = ang * Math.PI / 180;
+      lm[3] = { x: b.x, y: b.y - 0.04 }; lm[4] = { x: b.x + Math.sin(a) * 0.04, y: b.y - 0.04 - Math.cos(a) * 0.04 }; return lm;
+    };
+    for (const ang of [-50, -40, 45]) {
+      const r = run(); r.wait(300, hand(C)); r.wait(500, hand({ ...C, fist: true })); r.wait(1200, relaxed(ang));
+      ok(net(r.events, 'volume') === 0 && r.info().mode === 'clutch', `paused fist + natural thumb (${ang} deg bend) stays paused`);
+    }
   }
   {
     const r = run(); r.wait(300, hand(C)); r.wait(700, volHand(90));
@@ -468,11 +490,11 @@ const rot = (lm, deg) => { const a = deg * Math.PI / 180, c = Math.cos(a), s = M
     ok(net(r.events, 'volume') > n, 'volume keeps rising while the thumb wobbles slightly');
   }
 
-  for (const deg of [0, -20, -30, -55, -60]) {
+  for (const deg of [0, -20, -30, -45]) {
     const r = run(); r.wait(300, hand(C)); r.wait(700, shakaHand(deg));
     ok(net(r.events, 'brightness') > 0, `shaka thumb-up ${deg} deg raises brightness`);
   }
-  for (const deg of [180, 150, -150, 125, -125]) {
+  for (const deg of [180, 150, -150, 135, -135]) {
     const r = run(); r.wait(300, hand(C)); r.wait(700, shakaHand(deg));
     ok(net(r.events, 'brightness') < 0, `shaka thumb-down ${deg} deg lowers brightness`);
   }
