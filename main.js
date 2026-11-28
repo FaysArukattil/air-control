@@ -275,8 +275,9 @@ async function createWindow() {
     width: 520, height: 740, minWidth: 440, minHeight: 620,
     title: 'Air Control',
     icon: winIcon,
+    show: false,
     alwaysOnTop: true,
-    backgroundColor: '#0e1116',
+    backgroundColor: '#0b0c0f',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true, nodeIntegration: false, backgroundThrottling: false,
@@ -284,8 +285,9 @@ async function createWindow() {
   });
   win.setAlwaysOnTop(true, 'floating');
   win.setMenuBarVisibility(false);
-  await win.loadURL(`http://127.0.0.1:${port}/renderer/index.html`);
+  win.once('ready-to-show', () => win.show());
   win.webContents.on('did-finish-load', () => win.webContents.send('init', { screen: screenSize, nutOk, platform: process.platform }));
+  await win.loadURL(`http://127.0.0.1:${port}/renderer/index.html`);
 }
 
 ipcMain.on('input', (_e, ev) => inject(ev));
