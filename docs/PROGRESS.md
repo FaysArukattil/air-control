@@ -154,6 +154,9 @@ All packaging, CI/CD release automation, open-source documentation, supporting G
   - Wrote full report in `docs/PERFORMANCE.md` and added concise `Performance` section in `README.md`.
 - **Follow-up (macOS Accessibility & Camera Prompt Polish)**:
   - Fixed `main.js` & `renderer/app.js` so Accessibility/Camera popups never repeat after permission is granted or repeat every launch per build (`consumeOnceFlag`, quiet `isTrustedAccessibilityClient(false)` check first, direct **Open Accessibility Settings** / **Open Camera Settings** deep-link buttons, and `accessibilityOk` gated status hint).
+- **Follow-up (macOS Terminal-only install docs)**:
+  - Removed the Mac `.dmg` download button and manual `.dmg` install steps from `README.md` and `.github/workflows/release.yml` release notes so macOS directs users exclusively to the `install-mac.sh` Terminal one-liner (`Air-Control-mac-arm64.dmg` stays in GitHub Releases as the payload fetched by `curl` inside `install-mac.sh`).
+  - Updated `install-mac.sh` post-install guidance to mention removing stale Accessibility entries on upgrade.
 
 ## Phase 3 Next Steps
 1. Bump `"version"` to `"1.0.2"` in `package.json`, commit, push `main`, and tag `v1.0.2`.

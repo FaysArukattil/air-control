@@ -20,9 +20,7 @@
 </p>
 
 <p align="center">
-  <a href="#download">Download</a> ·
-  <a href="#-easiest-install-10-seconds-no-security-warnings">One-line install</a> ·
-  <a href="#manual-install">Manual install</a> ·
+  <a href="#install">Install</a> ·
   <a href="#gestures">Gestures</a> ·
   <a href="#privacy">Privacy</a> ·
   <a href="#troubleshooting--faq">FAQ</a> ·
@@ -41,68 +39,46 @@
 
 ---
 
-## Download
+## Install
 
-<p align="center">
-  <a href="https://github.com/FaysArukattil/air-control/releases/latest/download/Air-Control-Setup.exe">
-    <img src="https://img.shields.io/badge/Download%20for%20Windows-0078D6?style=for-the-badge&logo=windows&logoColor=white" alt="Download for Windows">
-  </a>
-  &nbsp;&nbsp;
-  <a href="https://github.com/FaysArukattil/air-control/releases/latest/download/Air-Control-mac-arm64.dmg">
-    <img src="https://img.shields.io/badge/Download%20for%20Mac-111216?style=for-the-badge&logo=apple&logoColor=white" alt="Download for Mac">
-  </a>
-</p>
+### macOS (Apple Silicon — Terminal install only)
 
-<p align="center">
-  <sub>
-    <strong>Windows:</strong> Windows 10/11 · 64-bit · Intel &amp; AMD
-    &nbsp;&nbsp;|&nbsp;&nbsp;
-    <strong>Mac:</strong> macOS · Apple Silicon M1 or newer
-  </sub>
-  <br>
-  <sub>
-    <a href="https://github.com/FaysArukattil/air-control/releases">All releases &amp; changelog</a>
-    &nbsp;·&nbsp;
-    Which Mac do you have? Open <strong>Apple menu () → About This Mac</strong> — look for <strong>Apple M...</strong>
-  </sub>
-</p>
+> Because Air Control is free and unsigned (no paid Apple Developer account), macOS blocks browser-downloaded `.dmg` installers. Use the direct Terminal installer below (takes ~10 seconds, avoids Gatekeeper, and needs no developer tools):
 
----
-
-## ⚡ Easiest install (10 seconds, no security warnings)
-
-### macOS (Apple Silicon)
 Press **⌘ + Space**, type **Terminal**, press **Enter**, paste this command, and press **Enter**:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/FaysArukattil/air-control/main/install-mac.sh | bash
 ```
 
+<sub>Requires an Apple Silicon Mac (M1/M2/M3/M4 — check <strong>Apple menu () → About This Mac</strong>). After it opens, grant <strong>Camera</strong> and <strong>Accessibility</strong>, then restart the app.</sub>
+
 ### Windows (64-bit)
+
+**Option A — Fastest (PowerShell, no SmartScreen warning):**  
 Press the **Windows** key, type **PowerShell**, press **Enter**, paste this command, and press **Enter**:
 
 ```powershell
 irm https://raw.githubusercontent.com/FaysArukattil/air-control/main/install-windows.ps1 | iex
 ```
 
-Both scripts are short and readable in this repo ([install-mac.sh](install-mac.sh), [install-windows.ps1](install-windows.ps1)) so you can check exactly what they do before running them.
+**Option B — Direct installer:**
 
----
+<p align="center">
+  <a href="https://github.com/FaysArukattil/air-control/releases/latest/download/Air-Control-Setup.exe">
+    <img src="https://img.shields.io/badge/Download%20for%20Windows-0078D6?style=for-the-badge&logo=windows&logoColor=white" alt="Download for Windows">
+  </a>
+</p>
 
-## Free & 100% Open Source
-
-Air Control is **free forever** — no ads, no accounts, no tracking, and no telemetry. The source is public under the **MIT license**: free to use, copy, modify and share, including commercially — just keep the copyright notice (provided as-is, with no warranty). Anyone can read, audit, fork, or modify the code.
-
-The hand-tracking model (`hand_landmarker.task`) is bundled inside the installer and everything runs locally on-device with no background runtime network requests. *(Only `npm install` during developer setup fetches the model if missing, and the optional Chai link opens in your browser only if you click it.)*
-
----
-
-## Manual install
-
-If you downloaded the `.exe` or `.dmg` directly from the buttons above:
+<p align="center">
+  <sub>
+    Windows 10/11 · 64-bit · Intel &amp; AMD ·
+    <a href="https://github.com/FaysArukattil/air-control/releases">All releases &amp; changelog</a>
+  </sub>
+</p>
 
 <details>
-<summary><strong>Windows (Air-Control-Setup.exe)</strong></summary>
+<summary><strong>Windows manual install steps (if SmartScreen appears)</strong></summary>
 
 1. Download and run **`Air-Control-Setup.exe`** (installs per-user with no administrator prompt and adds desktop & Start Menu shortcuts).
 2. If **Windows SmartScreen** shows *"Windows protected your PC"*:
@@ -112,20 +88,15 @@ If you downloaded the `.exe` or `.dmg` directly from the buttons above:
 
 </details>
 
-<details>
-<summary><strong>macOS Apple Silicon (Air-Control-mac-arm64.dmg)</strong></summary>
+Both one-line scripts are short and readable right in this repo ([install-mac.sh](install-mac.sh), [install-windows.ps1](install-windows.ps1)) so you can inspect everything they do before running them.
 
-1. Open **`Air-Control-mac-arm64.dmg`** and drag **Air Control** into your **Applications** folder. Always open it from **Applications**, not from the mounted `.dmg`.
-2. On first launch, because the build is unsigned (no paid Apple Developer account):
-   - If macOS says *"“Air Control” Not Opened — Apple could not verify..."*, click **Done**, then open **System Settings → Privacy & Security**, scroll down, and click **Open Anyway** *(available for about an hour after you try opening it; right-click → Open no longer works on macOS Sequoia and later)*.
-   - If macOS says *"Air Control is damaged and can't be opened"*, clear the browser download attribute in Terminal:
-     ```bash
-     xattr -cr "/Applications/Air Control.app"
-     ```
-     Then open **Air Control** again from **Applications**.
-3. Grant **Camera** and **Accessibility** (**System Settings → Privacy & Security → Accessibility**) when prompted, then restart **Air Control**.
+---
 
-</details>
+## Free & 100% Open Source
+
+Air Control is **free forever** — no ads, no accounts, no tracking, and no telemetry. The source is public under the **MIT license**: free to use, copy, modify and share, including commercially — just keep the copyright notice (provided as-is, with no warranty). Anyone can read, audit, fork, or modify the code.
+
+The hand-tracking model (`hand_landmarker.task`) is bundled inside the app and everything runs locally on-device with no background runtime network requests. *(Only `npm install` during developer setup fetches the model if missing, and the optional Chai link opens in your browser only if you click it.)*
 
 ---
 
@@ -210,11 +181,9 @@ For best responsiveness: sit **40–70 cm** from the webcam with soft front ligh
 
 ## Troubleshooting / FAQ
 
-- **macOS says *"“Air Control” Not Opened — Apple could not verify..."*:** Click **Done** (not Move to Bin), open **System Settings → Privacy & Security → Security → Open Anyway**, or use the [one-line Mac installer](#-easiest-install-10-seconds-no-security-warnings).
-- **macOS says *"Air Control is damaged and can't be opened"*:** Open **Terminal** and run `xattr -cr "/Applications/Air Control.app"`, then reopen from **Applications**.
+- **macOS says *"“Air Control” Not Opened"* or *"damaged"*:** Do not open a browser-downloaded `.dmg` — install via the [Terminal one-line command](#install), or run `xattr -cr "/Applications/Air Control.app"` and reopen from `/Applications`.
 - **Cursor doesn't move on Mac:** Open **System Settings → Privacy & Security → Accessibility** and enable **Air Control**, then restart the app. *If you updated Air Control, select the old entry, click `-` to remove it, click `+` to re-add `/Applications/Air Control.app`, and restart.*
 - **Camera not working / black preview:** Ensure no other app exclusively holds the webcam, and enable Camera access for **Air Control** in OS privacy settings.
-- **Must run from `/Applications` (Mac):** Drag **Air Control.app** into `/Applications` before opening; launching from inside the read-only `.dmg` triggers Gatekeeper and permission issues.
 - **Can't control admin windows on Windows:** Windows UIPI blocks non-elevated apps from controlling elevated (*Run as Administrator*) windows.
 - **Laggy or jittery tracking:** Add soft front lighting, sit 40–70 cm from the lens, avoid strong backlighting, and adjust **Sensitivity** (or turn off Sound/Brightness gestures in Settings if unused).
 - **Antivirus / SmartScreen false positives:** Unsigned open-source binaries commonly trigger reputation warnings until signed with expensive commercial certificates. Releases are compiled transparently via GitHub Actions, and you can build from source locally.

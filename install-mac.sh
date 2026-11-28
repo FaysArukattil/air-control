@@ -26,4 +26,4 @@ xattr -cr "/Applications/$APP.app"
 
 echo "Done! Opening $APP..."
 open "/Applications/$APP.app"
-echo "Next: allow Camera and Accessibility in System Settings > Privacy & Security, then restart the app."
+echo "Next: allow Camera and Accessibility in System Settings > Privacy & Security (if upgrading, remove old Air Control with - and re-add with +), then restart the app."

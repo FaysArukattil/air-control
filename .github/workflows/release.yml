@@ -196,9 +196,9 @@ jobs:
               ```
             - **Manual:** Download and run `Air-Control-Setup.exe` (64-bit Windows 10/11, Intel & AMD). If Windows SmartScreen appears, click **More info** → **Run anyway**.
 
-            ### macOS Apple Silicon (`Air-Control-mac-arm64.dmg`)
-            - **Fastest (Terminal, no Gatekeeper warning):**
-              ```bash
-              curl -fsSL https://raw.githubusercontent.com/FaysArukattil/air-control/main/install-mac.sh | bash
-              ```
-            - **Manual:** Open `Air-Control-mac-arm64.dmg` (Apple Silicon M1/M2/M3/M4), drag **Air Control** to **Applications**, and open it from **Applications**. If macOS says *"“Air Control” Not Opened"*, click **Done**, open **System Settings → Privacy & Security → Security → Open Anyway** (or run `xattr -cr "/Applications/Air Control.app"`). Then grant **Camera** and **Accessibility** permissions and restart the app.
+            ### macOS (Apple Silicon — Terminal install only)
+            Because unsigned browser-downloaded `.dmg`s are blocked by macOS Gatekeeper, install cleanly in Terminal (~10 s, no quarantine prompt):
+            ```bash
+            curl -fsSL https://raw.githubusercontent.com/FaysArukattil/air-control/main/install-mac.sh | bash
+            ```
+            After it opens, grant **Camera** and **Accessibility** permissions (if upgrading, remove the old Accessibility entry with `-` and add the new `/Applications/Air Control.app` with `+`), then restart **Air Control**.
