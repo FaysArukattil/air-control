@@ -65,9 +65,8 @@
       const ir = input.getBoundingClientRect();
       const wr = wrap ? wrap.getBoundingClientRect() : ir;
       if (ir.width > 0) {
-        const thumbHalf = 10;
-        const xInInput = thumbHalf + (pct / 100) * (ir.width - thumbHalf * 2);
-        bubble.style.left = (ir.left - wr.left + xInInput).toFixed(1) + 'px';
+        const edge = Math.max(14, (pct / 100) * ir.width);
+        bubble.style.left = (ir.left - wr.left + edge).toFixed(1) + 'px';
       }
     }
   }

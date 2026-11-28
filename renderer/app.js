@@ -14,7 +14,8 @@ let activeView = 'live'; // 'onboarding' | 'live' | 'practice' | 'gestures'
 // ---------- settings (persisted) ----------
 const KEY = 'air-control-settings-v7';
 const ONBOARD_KEY = 'air-control-onboarded-v2';
-const SETTINGS = { sensitivity: 0.75, pin: true, soundGesture: true, brightnessGesture: true };
+const DEFAULT_SETTINGS = { sensitivity: 0.75, pin: true, soundGesture: true, brightnessGesture: true };
+const SETTINGS = { ...DEFAULT_SETTINGS };
 try {
   const saved = JSON.parse(localStorage.getItem(KEY) || '{}');
   Object.assign(SETTINGS, saved);
@@ -26,6 +27,34 @@ try {
 } catch { }
 SETTINGS.soundGesture = SETTINGS.soundGesture !== false;
 SETTINGS.brightnessGesture = SETTINGS.brightnessGesture !== false;
+
+const sensEl = $('sensitivity');
+const sensValEl = $('sensitivity-val');
+const formatSens = (v) => Number(v).toFixed(2).replace(/\.?0+$/, '') + '×';
+
+function isDefaultSettings() {
+  return Math.abs(SETTINGS.sensitivity - DEFAULT_SETTINGS.sensitivity) < 0.001 &&
+    SETTINGS.pin === DEFAULT_SETTINGS.pin &&
+    SETTINGS.soundGesture === DEFAULT_SETTINGS.soundGesture &&
+    SETTINGS.brightnessGesture === DEFAULT_SETTINGS.brightnessGesture;
+}
+
+let resetFlashTimer = null;
+function syncSettingsUI() {
+  sensEl.value = SETTINGS.sensitivity;
+  if (sensValEl) sensValEl.textContent = formatSens(SETTINGS.sensitivity);
+  $('pin').checked = SETTINGS.pin;
+  $('sound-gesture').checked = SETTINGS.soundGesture;
+  $('brightness-gesture').checked = SETTINGS.brightnessGesture;
+  const resetBtn = $('reset-settings');
+  const resetHint = $('reset-hint');
+  if (resetBtn && resetHint) {
+    const mod = !isDefaultSettings();
+    resetBtn.classList.toggle('is-modified', mod);
+    if (!resetFlashTimer) resetHint.textContent = mod ? 'Restore' : 'Default';
+  }
+  window.glassSyncSlider?.();
+}
 
 function applySettings() {
   const soundOn = SETTINGS.soundGesture !== false;
@@ -43,37 +72,53 @@ function applySettings() {
   }
   bridge.setPinned(SETTINGS.pin);
   bridge.setReelMode('keys');
-  window.glassSyncSlider?.();
+  syncSettingsUI();
   try { localStorage.setItem(KEY, JSON.stringify(SETTINGS)); } catch { }
 }
 
-const sensEl = $('sensitivity');
-const formatSens = (v) => Number(v).toFixed(2).replace(/\.?0+$/, '') + '×';
-sensEl.value = SETTINGS.sensitivity;
-sensEl.nextElementSibling.textContent = formatSens(SETTINGS.sensitivity);
-sensEl.addEventListener('input', () => {
-  SETTINGS.sensitivity = +sensEl.value;
-  sensEl.nextElementSibling.textContent = formatSens(SETTINGS.sensitivity);
+function setSensitivity(next) {
+  const clamped = Math.min(+sensEl.max, Math.max(+sensEl.min, Math.round(next * 20) / 20));
+  SETTINGS.sensitivity = clamped;
   applySettings();
-});
+}
 
-$('pin').checked = SETTINGS.pin;
+sensEl.addEventListener('input', () => setSensitivity(+sensEl.value));
+$('sens-dec')?.addEventListener('click', () => setSensitivity(SETTINGS.sensitivity - 0.05));
+$('sens-inc')?.addEventListener('click', () => setSensitivity(SETTINGS.sensitivity + 0.05));
+
 $('pin').onchange = (e) => {
   SETTINGS.pin = e.target.checked;
   applySettings();
 };
 
-$('sound-gesture').checked = SETTINGS.soundGesture;
 $('sound-gesture').onchange = (e) => {
   SETTINGS.soundGesture = e.target.checked;
   applySettings();
 };
 
-$('brightness-gesture').checked = SETTINGS.brightnessGesture;
 $('brightness-gesture').onchange = (e) => {
   SETTINGS.brightnessGesture = e.target.checked;
   applySettings();
 };
+
+$('reset-settings')?.addEventListener('click', () => {
+  Object.assign(SETTINGS, DEFAULT_SETTINGS);
+  const resetBtn = $('reset-settings');
+  const resetHint = $('reset-hint');
+  clearTimeout(resetFlashTimer);
+  if (resetBtn && resetHint) {
+    resetBtn.classList.add('is-restored');
+    resetHint.textContent = 'Restored ✓';
+    resetFlashTimer = setTimeout(() => {
+      resetFlashTimer = null;
+      resetBtn.classList.remove('is-restored');
+      syncSettingsUI();
+    }, 1200);
+  }
+  applySettings();
+});
+
+syncSettingsUI();
 
 let frameEvents = [], lastReelText = '';
 

@@ -75,12 +75,23 @@
       </div>
 
       <div class="live-controls glass">
-        <div class="ctrl-row">
-          <span class="ctrl-label">Sensitivity</span>
-          <div class="ctrl-slider-wrap">
-            <input id="sensitivity" type="range" min="0.3" max="2.5" step="0.05" value="0.75">
-            <output>0.75×</output>
-            <span class="slider-bubble glass-strong" id="sensitivity-bubble" aria-hidden="true">0.75×</span>
+        <div class="ctrl-row ctrl-sens-row">
+          <div class="ctrl-sens-head">
+            <span class="ctrl-label">Sensitivity</span>
+            <output class="ctrl-sens-val" id="sensitivity-val">0.75×</output>
+          </div>
+          <div class="ios-sens-bar">
+            <button type="button" class="ios-step-btn glass glass-interactive" id="sens-dec" aria-label="Decrease sensitivity">−</button>
+            <div class="ctrl-slider-wrap ios-slider" id="sens-slider-wrap">
+              <div class="ios-slider-track" aria-hidden="true">
+                <div class="ios-slider-fill">
+                  <span class="ios-slider-knob"></span>
+                </div>
+              </div>
+              <input id="sensitivity" type="range" min="0.3" max="2.5" step="0.05" value="0.75" aria-label="Cursor sensitivity">
+              <span class="slider-bubble glass-strong" id="sensitivity-bubble" aria-hidden="true">0.75×</span>
+            </div>
+            <button type="button" class="ios-step-btn glass glass-interactive" id="sens-inc" aria-label="Increase sensitivity">+</button>
           </div>
         </div>
 
@@ -107,6 +118,17 @@
             <span class="apple-switch-track"></span>
           </span>
         </label>
+
+        <button type="button" class="ctrl-row ctrl-action-row glass-interactive" id="reset-settings">
+          <span class="ctrl-action-label">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+              <path d="M3 3v5h5" />
+            </svg>
+            <span>Reset to Defaults</span>
+          </span>
+          <span class="ctrl-action-hint" id="reset-hint">Default</span>
+        </button>
       </div>
     </main>
 
