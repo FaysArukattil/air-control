@@ -83,7 +83,7 @@ All packaging, CI/CD release automation, open-source documentation, supporting G
 - [x] Step 1: Diagnose nested Mach-O signing/arch & fix inside-out ad-hoc signing (`scripts/adhoc-sign.js`)
 - [x] Step 2: Audit & harden `main.js` native load error handling, macOS permissions flow, and Info.plist / launch diagnostics
 - [x] Step 3: Add CI Mach-O, DMG mount, quarantine clear, and headless launch verification in `.github/workflows/release.yml`
-- [ ] Step 4: Create & syntax-check `install-mac.sh` and `install-windows.ps1`
+- [x] Step 4: Create & syntax-check `install-mac.sh` and `install-windows.ps1`
 - [ ] Step 5: Audit dependency licenses & create `THIRD_PARTY_NOTICES.md`
 - [ ] Step 6: Verify zero runtime network calls & rewrite `README.md` with full Phase 2 structure
 - [ ] Step 7: Create `docs/MAC-DEBUG.md` and finalize documentation
@@ -103,6 +103,9 @@ All packaging, CI/CD release automation, open-source documentation, supporting G
   - Verified `node -c main.js`, `npm test`, `electron-builder --mac --arm64 --dir`, and 5s packaged binary launch (`STAGE2_LAUNCH_OK`).
 - **Stage 3 (CI Verification)**:
   - Updated `.github/workflows/release.yml` `build-mac` (`macos-15`) to run `node scripts/adhoc-sign.js --verify`, confirm every Mach-O is `arm64` + strictly signed, mount the produced DMG and verify `Air Control.app` + `Applications` symlink, copy to `/Applications`, simulate browser quarantine (`xattr -w com.apple.quarantine ...`) + clear (`xattr -cr`), launch headless 10s checking for `dlopen`/missing module/signature/crash errors, upload `mac-smoke-log`, and updated release notes with one-line installers.
+- **Stage 4 (One-line Installers)**:
+  - Created `install-mac.sh` (Apple Silicon check, curl DMG download, hdiutil attach, install to `/Applications/Air Control.app`, `xattr -cr`, launch) and marked executable; verified `bash -n install-mac.sh` (`shellcheck` not installed).
+  - Created `install-windows.ps1` (64-bit check, `Invoke-WebRequest`, `Unblock-File`, NSIS install, launch); verified exact per-user install path (`$LocalAppData\Programs\Air Control\Air Control.exe`) in `node_modules/app-builder-lib/templates/nsis/multiUser.nsh` and manually verified PS1 syntax (`pwsh` not installed).
 
 ## Phase 2 Next Steps
-1. Stage 4: Create `install-mac.sh` and `install-windows.ps1` (checking exact NSIS per-user install path), validate syntax (`bash -n`, `shellcheck`/`pwsh` if installed), commit Stage 4.
+1. Stage 5: Create `THIRD_PARTY_NOTICES.md` summarizing Electron, MediaPipe, and `@nut-tree-fork/nut-js` licenses and dependency audit, commit Stage 5.
