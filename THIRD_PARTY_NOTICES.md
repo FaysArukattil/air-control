@@ -9,12 +9,9 @@
 | Electron | `electron` | 33.4.11 | MIT | Electron Community |
 | MediaPipe Tasks Vision | `@mediapipe/tasks-vision` | 0.10.35 | Apache-2.0 | Google / MediaPipe |
 | MediaPipe Hand Landmarker Model | `hand_landmarker.task` | float16 v1 | Apache-2.0 | Google MediaPipe |
-| nut.js (Desktop Automation) | `@nut-tree-fork/nut-js` | 4.2.6 | Apache-2.0 | dry Software UG / nut-tree-fork |
-| libnut | `@nut-tree-fork/libnut` | 4.2.6 | Apache-2.0 | dry Software UG / nut-tree-fork |
+| libnut (Desktop Automation) | `@nut-tree-fork/libnut` | 4.2.6 | Apache-2.0 | dry Software UG / nut-tree-fork |
 | libnut Darwin Native Binding | `@nut-tree-fork/libnut-darwin` | 2.7.5 | Apache-2.0 | Zachary Williams / nut-tree-fork |
 | libnut Windows Native Binding | `@nut-tree-fork/libnut-win32` | 2.7.5 | Apache-2.0 | Zachary Williams / nut-tree-fork |
-| macOS Permissions Binding | `@nut-tree-fork/node-mac-permissions` | 2.2.1 | MIT | Zachary Williams / nut-tree-fork |
-| nut.js Support Packages | `@nut-tree-fork/default-clipboard-provider`, `@nut-tree-fork/provider-interfaces`, `@nut-tree-fork/shared` | 4.2.6 | Apache-2.0 | dry Software UG / nut-tree-fork |
 
 ## License Compatibility Summary
 

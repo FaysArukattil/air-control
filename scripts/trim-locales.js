@@ -9,7 +9,24 @@ const path = require('node:path');
 module.exports = async function trimLocales(context) {
   const platform = context.electronPlatformName;
 
-  if (platform === 'win32' || platform === 'linux') {
+  if (platform === 'darwin') {
+    const appDir = path.join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`);
+    const keepLproj = new Set(['en.lproj', 'en_US.lproj', 'en-US.lproj', 'Base.lproj']);
+    let removed = 0;
+    for (const resDir of [
+      path.join(appDir, 'Contents', 'Resources'),
+      path.join(appDir, 'Contents', 'Frameworks', 'Electron Framework.framework', 'Versions', 'A', 'Resources'),
+    ]) {
+      if (!fs.existsSync(resDir)) continue;
+      for (const entry of fs.readdirSync(resDir)) {
+        if (entry.endsWith('.lproj') && !keepLproj.has(entry)) {
+          fs.rmSync(path.join(resDir, entry), { recursive: true, force: true });
+          removed++;
+        }
+      }
+    }
+    if (removed > 0) console.log(`[trim-locales] Removed ${removed} non-en .lproj directories`);
+  } else if (platform === 'win32' || platform === 'linux') {
     const localesDir = path.join(context.appOutDir, 'locales');
     if (fs.existsSync(localesDir)) {
       let removed = 0;

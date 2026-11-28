@@ -191,7 +191,7 @@ function sampleClipAt(gestureId, timeMs) {
     const i0 = Math.floor(f) % seq.count;
     const i1 = (i0 + 1) % seq.count;
     const frac = f - Math.floor(f);
-    return { gestureId, seq0: seq, i0, seq1: seq, i1, frac, framePos: f };
+    return { gestureId, seq0: seq, i0, seq1: seq, i1, frac, framePos: u * 180 };
   }
 
   const seqA = getSequence(g.clips[0]);
