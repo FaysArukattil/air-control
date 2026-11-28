@@ -25,13 +25,27 @@ const MIME = {
 };
 const ALLOWED = ['renderer', 'models', path.join('node_modules', '@mediapipe', 'tasks-vision')];
 
+function resolveStaticAsset(rel) {
+  const roots = app.isPackaged
+    ? [path.join(process.resourcesPath, 'app.asar.unpacked'), __dirname]
+    : [__dirname];
+  for (const root of roots) {
+    const candidate = path.normalize(path.join(root, rel));
+    const okRoot = ALLOWED.some((d) => candidate.startsWith(path.join(root, d) + path.sep));
+    if (!okRoot) return null;
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  const fallback = path.normalize(path.join(__dirname, rel));
+  const okFallback = ALLOWED.some((d) => fallback.startsWith(path.join(__dirname, d) + path.sep));
+  return okFallback ? fallback : null;
+}
+
 function startServer() {
   return new Promise((resolve) => {
     const server = http.createServer((req, res) => {
       const rel = decodeURIComponent(req.url.split('?')[0]).replace(/^\/+/, '') || 'renderer/index.html';
-      const file = path.normalize(path.join(__dirname, rel));
-      const okRoot = ALLOWED.some((d) => file.startsWith(path.join(__dirname, d) + path.sep));
-      if (!okRoot) { res.writeHead(403); return res.end(); }
+      const file = resolveStaticAsset(rel);
+      if (!file) { res.writeHead(403); return res.end(); }
       fs.stat(file, (err, st) => {
         if (err || !st.isFile()) { res.writeHead(404); return res.end('not found'); }
         const type = MIME[path.extname(file)] || 'application/octet-stream';
@@ -267,7 +281,7 @@ async function createWindow() {
 
   const dockIcon = path.join(__dirname, 'build', 'icon.png');
   const winIcon = path.join(__dirname, 'build', process.platform === 'win32' ? 'icon.ico' : 'icon.png');
-  if (process.platform === 'darwin' && app.dock && fs.existsSync(dockIcon)) {
+  if (!app.isPackaged && process.platform === 'darwin' && app.dock && fs.existsSync(dockIcon)) {
     app.dock.setIcon(dockIcon);
   }
 

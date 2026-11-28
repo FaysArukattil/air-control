@@ -1,0 +1,71 @@
+# Air Control Release & Packaging Progress
+
+## 1. Goal
+Package **Air Control** for one-click unsigned distribution via GitHub Actions:
+- Windows x64 NSIS installer (`Air-Control-Setup.exe`)
+- macOS Apple Silicon (arm64) DMG (`Air-Control-mac-arm64.dmg`) with ad-hoc code signing
+- Professional open-source README, MIT license, issue templates, Buy Me a Chai funding/support, and release docs.
+
+## 2. Placeholders still to replace
+- `<GITHUB_USER>` — appears in: `package.json`, `README.md`, `LICENSE`
+- `<REPO>` — appears in: `package.json`, `README.md`
+- `<CHAI_URL>` — appears in: `README.md`, `.github/FUNDING.yml`, `main.js` / `renderer/index.html` (if in-app link added)
+
+## 3. Task checklist
+
+### Section 1: package.json & packaging paths
+- [x] Configure `package.json` metadata, version `1.0.0`, license `MIT`, `dist:win` / `dist:mac` scripts, and `electron-builder` `build` config (`package.json`)
+- [x] Add `scripts/adhoc-sign.js` for macOS ad-hoc signing + strict verification (`scripts/adhoc-sign.js`)
+- [x] Audit & fix `main.js` / `preload.js` paths for packaged `app.asar` / `app.asar.unpacked` resolution (`main.js` `resolveStaticAsset`, `app.dock.setIcon` guard)
+- [x] Verify `build/icon.png` (1024x1024), `build/icon.ico` (includes 256x256), `build/icon.icns` (valid)
+
+### Section 2: GitHub Actions (`.github/workflows/release.yml`)
+- [ ] Create `test`, `build-windows`, `build-mac`, and `release` jobs with tag/version match check and `workflow_dispatch` support
+
+### Section 3: `README.md`
+- [x] Audit codebase for runtime network requests (confirmed local-only at runtime; GCS download only in `scripts/fetch-model.mjs` during install)
+- [ ] Rewrite `README.md` following the 12-part structure
+
+### Section 4: Supporting files
+- [ ] Create `LICENSE` (MIT)
+- [ ] Create `CONTRIBUTING.md`
+- [ ] Create `.github/ISSUE_TEMPLATE/bug_report.md` and `feature_request.md`
+- [ ] Create `.github/FUNDING.yml`
+- [ ] Create `docs/RELEASING.md`
+- [ ] Review/update `.gitignore` and document `models/hand_landmarker.task` decision
+
+### Section 5: Optional in-app support link
+- [ ] Add unobtrusive `☕ Buy me a chai` link in Settings opening `<CHAI_URL>` via `shell.openExternal`
+
+### Section 6: Verification
+- [ ] Run `npm test`
+- [ ] Validate `.github/workflows/release.yml` YAML
+- [ ] Run local `--dir` electron-builder sanity check and verify ad-hoc signature
+
+## 4. Decisions made
+- **Model file (`models/hand_landmarker.task`)**: Keeping committed in git (already tracked at 7.5 MB; `scripts/fetch-model.mjs` skips cleanly if present and downloads if absent; ensures offline clones and deterministic CI builds without GCS flakiness).
+- **Icons**: Verified `build/icon.png` (1024x1024), `build/icon.ico` (7 sizes including 256x256), and `build/icon.icns` (valid `icns` container, 1,333,426 bytes).
+
+## 5. Findings / problems
+- **Network audit**: `main.js`, `preload.js`, and `renderer/` make zero external network requests at runtime (`main.js` only runs a `127.0.0.1` loopback server; `handAnim.js` fetches `/renderer/assets/frames/manifest.json` from loopback). Only `scripts/fetch-model.mjs` fetches from `storage.googleapis.com` at `npm install` (`postinstall`) time.
+- **Packaged paths**: `main.js` resolves `renderer/`, `models/`, and `node_modules/@mediapipe/tasks-vision` via `__dirname` (inside `app.asar`). Adding `app.asar.unpacked` lookup + unpacking `models/**`, `**/*.dll`, and `@nut-tree-fork/**` ensures native `.node`/`.dll` binaries and large assets load cleanly when packaged.
+- **Local `--dir` macOS arm64 sanity build**: Passed (`dist/mac-arm64/Air Control.app`); `scripts/adhoc-sign.js` signed and verified `--deep --strict`, `libnut.node` and `permissions.node` were unpacked under `app.asar.unpacked`, and `Info.plist` kept Camera + Accessibility usage descriptions.
+
+## 6. Files changed/added
+- `docs/PROGRESS.md` (created)
+- `package.json` (updated metadata, version `1.0.0`, MIT license, `dist:win`/`dist:mac` scripts, `build` config)
+- `scripts/adhoc-sign.js` (created)
+- `main.js` (updated `resolveStaticAsset` for `app.asar.unpacked` and packaged dock icon guard)
+
+## 7. Blocked / needs user
+- Replace `<GITHUB_USER>`, `<REPO>`, and `<CHAI_URL>` placeholders before tagging `v1.0.0`.
+- Add `docs/demo.gif` for the README Demo section.
+- Make the GitHub repository public and test final `.exe` and `.dmg` installers on real Windows x64 and Apple Silicon hardware.
+
+## 8. Next steps
+1. Complete Stage (b): create `.github/workflows/release.yml`, validate YAML, update `docs/PROGRESS.md`, and commit.
+2. Complete Stage (c): create `LICENSE`, `CONTRIBUTING.md`, issue templates, `.github/FUNDING.yml`, `docs/RELEASING.md`, update `.gitignore`, update `docs/PROGRESS.md`, and commit.
+3. Complete Stage (d): rewrite `README.md`, update `docs/PROGRESS.md`, and commit.
+
+## 9. Last updated
+- 2026-11-28 20:53 IST — Stage (a) complete and verified with local macOS arm64 `--dir` build & ad-hoc `codesign --verify`.

@@ -1,7 +1,14 @@
 {
   "name": "air-control",
-  "version": "0.1.0",
+  "version": "1.0.0",
+  "license": "MIT",
   "description": "Control your computer with hand gestures using only a webcam",
+  "author": "<GITHUB_USER>",
+  "homepage": "https://github.com/<GITHUB_USER>/<REPO>",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/<GITHUB_USER>/<REPO>.git"
+  },
   "main": "main.js",
   "scripts": {
     "postinstall": "node scripts/fetch-model.mjs",
@@ -9,7 +16,9 @@
     "test": "node test/gestures.test.mjs",
     "replay": "node scripts/replay.mjs",
     "model": "node scripts/fetch-model.mjs",
-    "dist": "electron-builder"
+    "dist": "electron-builder",
+    "dist:win": "electron-builder --win --x64 --publish never",
+    "dist:mac": "electron-builder --mac --arm64 --publish never"
   },
   "dependencies": {
     "@mediapipe/tasks-vision": "^0.10.21",
@@ -20,8 +29,9 @@
     "electron-builder": "^25.0.0"
   },
   "build": {
-    "appId": "com.example.aircontrol",
+    "appId": "io.github.<GITHUB_USER>.aircontrol",
     "productName": "Air Control",
+    "afterSign": "scripts/adhoc-sign.js",
     "files": [
       "main.js",
       "preload.js",
@@ -30,22 +40,54 @@
       "models/**",
       "node_modules/@mediapipe/tasks-vision/**"
     ],
+    "asarUnpack": [
+      "**/*.node",
+      "**/*.dll",
+      "node_modules/@nut-tree-fork/**",
+      "models/**"
+    ],
     "mac": {
       "icon": "build/icon.icns",
-      "target": "dmg",
+      "category": "public.app-category.utilities",
+      "identity": null,
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ],
+      "artifactName": "Air-Control-mac-arm64.dmg",
       "extendInfo": {
         "NSCameraUsageDescription": "Air Control uses the camera to track your hand.",
         "NSAccessibilityUsageDescription": "Air Control moves the cursor and clicks for you."
       }
     },
+    "dmg": {
+      "artifactName": "Air-Control-mac-arm64.dmg"
+    },
     "win": {
       "icon": "build/icon.ico",
-      "target": "nsis"
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "Air-Control-Setup.exe"
     },
-    "asarUnpack": [
-      "**/*.node",
-      "node_modules/@nut-tree-fork/**"
-    ]
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "artifactName": "Air-Control-Setup.exe"
+    }
   },
   "allowScripts": {
     "electron@33.4.11": true
