@@ -1000,6 +1000,9 @@ let perfVideoFrame = false, perfLandmark = false, perfMoved = false;
 let perfFrameCount = 0, perfDetectSum = 0, perfTotalSum = 0;
 let lastDetectTs = 0;
 let landmarkerPromise = null;
+let activeDelegate = 'GPU';
+let makeLandmarkerFn = null;
+let gpuWatchCount = 0, gpuWatchSum = 0, gpuSwapStarted = false;
 
 function withTimeout(promise, ms) {
   return Promise.race([
@@ -1015,7 +1018,7 @@ function warmupLandmarker(lmInstance) {
     const t0 = PERF ? performance.now() : 0;
     const ts = Math.max(1, Math.floor(performance.now()));
     lmInstance.detectForVideo(c, ts);
-    lastDetectTs = ts;
+    lastDetectTs = Math.max(lastDetectTs, ts);
     if (PERF) rPerf('model warmup done', `dt=${Math.round(performance.now() - t0)}ms`);
   } catch { }
 }
@@ -1027,7 +1030,7 @@ function ensureLandmarker() {
     const vision = await import('/node_modules/@mediapipe/tasks-vision/vision_bundle.mjs');
     const fileset = await vision.FilesetResolver.forVisionTasks('/node_modules/@mediapipe/tasks-vision/wasm');
     if (PERF) rPerf('wasm fileset resolved', `dt=${Math.round(performance.now() - tW0)}ms`);
-    const make = (delegate) => vision.HandLandmarker.createFromOptions(fileset, {
+    makeLandmarkerFn = (delegate) => vision.HandLandmarker.createFromOptions(fileset, {
       baseOptions: { modelAssetPath: '/models/hand_landmarker.task', delegate },
       runningMode: 'VIDEO', numHands: 1,
       minHandDetectionConfidence: 0.6, minHandPresenceConfidence: 0.6, minTrackingConfidence: 0.6,
@@ -1039,22 +1042,38 @@ function ensureLandmarker() {
     const tM0 = PERF ? performance.now() : 0;
     if (chosen === 'GPU') {
       try {
-        landmarker = await withTimeout(make('GPU'), GPU_TIMEOUT_MS);
+        landmarker = await withTimeout(makeLandmarkerFn('GPU'), GPU_TIMEOUT_MS);
         try { localStorage.setItem(DELEGATE_KEY, 'GPU'); } catch { }
       } catch {
         chosen = 'CPU';
-        landmarker = await make('CPU');
+        landmarker = await makeLandmarkerFn('CPU');
         if (!PERF_DELEGATE) try { localStorage.setItem(DELEGATE_KEY, 'CPU'); } catch { }
       }
     } else {
-      landmarker = await make('CPU');
+      landmarker = await makeLandmarkerFn('CPU');
     }
+    activeDelegate = chosen;
     if (PERF) rPerf('model created', `delegate=${chosen}, dt=${Math.round(performance.now() - tM0)}ms`);
     warmupLandmarker(landmarker);
     window.DrawingUtils = vision.DrawingUtils; window.HandLandmarkerClass = vision.HandLandmarker;
     return landmarker;
   })();
   return landmarkerPromise;
+}
+
+async function maybeSwitchSlowGpuToCpu(avgMs) {
+  if (gpuSwapStarted || !makeLandmarkerFn || PERF_DELEGATE) return;
+  gpuSwapStarted = true;
+  try {
+    const prev = landmarker;
+    const cpuLm = await makeLandmarkerFn('CPU');
+    warmupLandmarker(cpuLm);
+    landmarker = cpuLm;
+    activeDelegate = 'CPU';
+    try { localStorage.setItem(DELEGATE_KEY, 'CPU'); } catch { }
+    try { prev?.close?.(); } catch { }
+    if (PERF) rPerf('switched slow GPU -> CPU', `gpuAvg=${avgMs.toFixed(1)}ms`);
+  } catch { }
 }
 
 // Kick off MediaPipe import/WASM/model init immediately while UI + camera spin up
@@ -1068,7 +1087,10 @@ function ensureTracker() {
     msg('Starting camera and model…');
     const camTask = (async () => {
       const tC0 = PERF ? performance.now() : 0;
-      const stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480, frameRate: { ideal: 60, min: 30 } }, audio: false });
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: isMacPlatform ? 60 : 30 } },
+        audio: false,
+      });
       video.srcObject = stream;
       await video.play();
       if (PERF) rPerf('camera stream started', `dt=${Math.round(performance.now() - tC0)}ms`);
@@ -1104,15 +1126,31 @@ const MODE_COLOR = { pinch: '#ffd60a', hold: '#ff453a', drag: '#ff453a', rhold: 
 let lastVideoTime = -1;
 
 let firstResultReady = false;
+let realFrameSeq = 0;
 function loop() {
   if (video.readyState >= 2 && video.currentTime !== lastVideoTime) {
     lastVideoTime = video.currentTime;
     const now = Math.max(lastDetectTs + 1, performance.now());
     lastDetectTs = now;
     if (PERF && !perfVideoFrame) { perfVideoFrame = true; rPerf('first video frame', `${video.videoWidth}x${video.videoHeight}`); }
-    const tD0 = PERF ? performance.now() : 0;
+    const needTiming = PERF || (activeDelegate === 'GPU' && !gpuSwapStarted && realFrameSeq < 10);
+    const tD0 = needTiming ? performance.now() : 0;
     const res = landmarker.detectForVideo(video, now);
-    const tD1 = PERF ? performance.now() : 0;
+    const tD1 = needTiming ? performance.now() : 0;
+    const detectDt = needTiming ? (tD1 - tD0) : 0;
+
+    if (activeDelegate === 'GPU' && !gpuSwapStarted) {
+      if (realFrameSeq >= 2 && realFrameSeq < 10) {
+        gpuWatchCount++;
+        gpuWatchSum += detectDt;
+        const avg = gpuWatchSum / gpuWatchCount;
+        if ((gpuWatchCount >= 3 && avg > 55) || (gpuWatchCount >= 8 && avg > 36)) {
+          maybeSwitchSlowGpuToCpu(avg);
+        }
+      }
+      realFrameSeq++;
+    }
+
     const lm = res.landmarks && res.landmarks[0] && res.landmarks[0].length === 21 ? res.landmarks[0] : null;
     if (!firstResultReady) {
       firstResultReady = true;
@@ -1141,35 +1179,64 @@ function loop() {
   (video.requestVideoFrameCallback ? video.requestVideoFrameCallback.bind(video) : requestAnimationFrame)(loop);
 }
 
-const drawingUtilsCache = new WeakMap();
 const FINGER_TIPS = [4, 8, 12, 16, 20];
 const ACTIVE_TIP_MODES = new Set(['pinch', 'hold', 'drag', 'rhold', 'scroll', 'knob', 'volume', 'brightness', 'reel', 'reelDone']);
+const HAND_BONES = [
+  [0, 1], [1, 2], [2, 3], [3, 4],
+  [0, 5], [5, 6], [6, 7], [7, 8],
+  [5, 9], [9, 10], [10, 11], [11, 12],
+  [9, 13], [13, 14], [14, 15], [15, 16],
+  [13, 17], [0, 17], [17, 18], [18, 19], [19, 20],
+];
 
 function drawLandmarksOn(targetCanvas, targetCtx, lm, color, info, drawVideoBg = false) {
-  if (targetCanvas.width !== video.videoWidth) { targetCanvas.width = video.videoWidth; targetCanvas.height = video.videoHeight; }
-  targetCtx.clearRect(0, 0, targetCanvas.width, targetCanvas.height);
-  if (drawVideoBg) targetCtx.drawImage(video, 0, 0, targetCanvas.width, targetCanvas.height);
-  if (lm && window.DrawingUtils) {
-    let du = drawingUtilsCache.get(targetCtx);
-    if (!du) { du = new window.DrawingUtils(targetCtx); drawingUtilsCache.set(targetCtx, du); }
-    du.drawConnectors(lm, window.HandLandmarkerClass.HAND_CONNECTIONS, { color: 'rgba(255,255,255,0.45)', lineWidth: 1.8 });
-    du.drawLandmarks(lm, { color, lineWidth: 1, radius: 2 });
-    const anchor = info.anchorPt || lm[12];
-    targetCtx.beginPath();
-    targetCtx.arc(anchor.x * targetCanvas.width, anchor.y * targetCanvas.height, 8, 0, 7);
-    targetCtx.strokeStyle = color;
-    targetCtx.lineWidth = 2.5;
-    targetCtx.stroke();
-    targetCtx.fillStyle = ACTIVE_TIP_MODES.has(info.mode) ? color : 'rgba(255,255,255,0.72)';
-    targetCtx.beginPath();
-    for (let i = 0; i < FINGER_TIPS.length; i++) {
-      const p = lm[FINGER_TIPS[i]];
-      const px = p.x * targetCanvas.width, py = p.y * targetCanvas.height;
-      targetCtx.moveTo(px + 4.5, py);
-      targetCtx.arc(px, py, 4.5, 0, 7);
-    }
-    targetCtx.fill();
+  const vw = video.videoWidth, vh = video.videoHeight;
+  if (!vw || !vh) return;
+  if (targetCanvas.width !== vw || targetCanvas.height !== vh) { targetCanvas.width = vw; targetCanvas.height = vh; }
+  targetCtx.clearRect(0, 0, vw, vh);
+  if (drawVideoBg) targetCtx.drawImage(video, 0, 0, vw, vh);
+  if (!lm) return;
+
+  // Batched skeleton connectors (1 stroke instead of 21 separate Canvas calls)
+  const conns = window.HandLandmarkerClass?.HAND_CONNECTIONS || HAND_BONES;
+  targetCtx.beginPath();
+  for (let i = 0; i < conns.length; i++) {
+    const c = conns[i];
+    const a = lm[c.start ?? c[0]], b = lm[c.end ?? c[1]];
+    if (!a || !b) continue;
+    targetCtx.moveTo(a.x * vw, a.y * vh);
+    targetCtx.lineTo(b.x * vw, b.y * vh);
   }
+  targetCtx.strokeStyle = 'rgba(255,255,255,0.45)';
+  targetCtx.lineWidth = 1.8;
+  targetCtx.stroke();
+
+  // Batched joint dots (1 fill instead of 21)
+  targetCtx.beginPath();
+  for (let i = 0; i < lm.length; i++) {
+    const px = lm[i].x * vw, py = lm[i].y * vh;
+    targetCtx.moveTo(px + 2, py);
+    targetCtx.arc(px, py, 2, 0, 7);
+  }
+  targetCtx.fillStyle = color;
+  targetCtx.fill();
+
+  const anchor = info.anchorPt || lm[12];
+  targetCtx.beginPath();
+  targetCtx.arc(anchor.x * vw, anchor.y * vh, 8, 0, 7);
+  targetCtx.strokeStyle = color;
+  targetCtx.lineWidth = 2.5;
+  targetCtx.stroke();
+
+  targetCtx.fillStyle = ACTIVE_TIP_MODES.has(info.mode) ? color : 'rgba(255,255,255,0.72)';
+  targetCtx.beginPath();
+  for (let i = 0; i < FINGER_TIPS.length; i++) {
+    const p = lm[FINGER_TIPS[i]];
+    const px = p.x * vw, py = p.y * vh;
+    targetCtx.moveTo(px + 4.5, py);
+    targetCtx.arc(px, py, 4.5, 0, 7);
+  }
+  targetCtx.fill();
 }
 
 function updateClutchDemo(info) {

@@ -157,6 +157,9 @@ All packaging, CI/CD release automation, open-source documentation, supporting G
 - **Follow-up (macOS Terminal-only install docs)**:
   - Removed the Mac `.dmg` download button and manual `.dmg` install steps from `README.md` and `.github/workflows/release.yml` release notes so macOS directs users exclusively to the `install-mac.sh` Terminal one-liner (`Air-Control-mac-arm64.dmg` stays in GitHub Releases as the payload fetched by `curl` inside `install-mac.sh`).
   - Updated `install-mac.sh` post-install guidance to mention removing stale Accessibility entries on upgrade.
+- **Follow-up (Windows lag, stuck input & click optimization)**:
+  - Diagnosed Windows lag/freeze/click-miss causes: (1) Windows ANGLE/D3D11 GPU delegate stalling `detectForVideo` on laptop integrated GPUs (`createFromOptions` succeeds without throwing, stalling frame rate below gesture tap thresholds), (2) `min: 30` fps camera constraint failing/converting on Windows 30 fps webcams, (3) Windows `CalculateNativeWinOcclusion` throttling background `requestVideoFrameCallback`, (4) `main.js` spawning `powershell.exe` (~1 s) for volume keys + calling `dragMouse` on `win32` + awaiting sync `libnut` calls, and (5) 42 unbatched Canvas `DrawingUtils` calls per frame.
+  - Fixed in `main.js` & `renderer/app.js`: added adaptive live GPU → CPU XNNPACK auto-switch when `detectDt > 36–55 ms`, relaxed webcam constraints (`ideal: 30` on Windows, no `min: 30`), added `CalculateNativeWinOcclusion` / `disable-renderer-backgrounding` switches + `win.removeMenu()`, native `libnut.keyTap` for Windows volume keys (`< 1 ms`), `moveMouse` only on Windows drag, synchronous `drain()`, and 2-call batched Canvas 2D skeleton/joint rendering.
 
 ## Phase 3 Next Steps
 1. Bump `"version"` to `"1.0.2"` in `package.json`, commit, push `main`, and tag `v1.0.2`.

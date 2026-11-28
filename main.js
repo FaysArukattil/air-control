@@ -128,18 +128,25 @@ async function drain() {
   busy = true;
   while (queue.length) {
     const ev = queue.shift();
-    try { await perform(ev); } catch (e) { console.error('inject error', ev.type, e.message); }
+    try {
+      const r = perform(ev);
+      if (r && typeof r.then === 'function') await r;
+    } catch (e) {
+      console.error('inject error', ev.type, e.message);
+    }
   }
   busy = false;
 }
 
-async function perform(ev) {
+function perform(ev) {
   if (!libnut) return;
   switch (ev.type) {
     case 'move': {
       const x = Math.round(ev.x), y = Math.round(ev.y);
-      // With the button held, emit real "drag" events (plain moves don't drag on macOS / some apps).
-      return isDown && libnut.dragMouse ? libnut.dragMouse(x, y) : libnut.moveMouse(x, y);
+      // macOS needs CGEventLeftMouseDragged while button is held; Windows SendInput move works natively while down
+      return process.platform === 'darwin' && isDown && libnut.dragMouse
+        ? libnut.dragMouse(x, y)
+        : libnut.moveMouse(x, y);
     }
     // libnut is synchronous (no async/promise overhead) => the click lands the instant the gesture fires
     case 'down': isDown = true; return libnut.mouseToggle('down', 'left');
@@ -148,12 +155,14 @@ async function perform(ev) {
     case 'rclick': return libnut.mouseClick('right');
     case 'reel': {
       const next = ev.dir === 'next';
-      reelCtxPage = await isPageContext();               // normal page: scroll, and keep scrolling on 'reelHold'
-      if (reelCtxPage) return libnut.scrollMouse(0, next ? -PAGE_SCROLL : PAGE_SCROLL);
-      if (reelMode === 'wheel') return libnut.scrollMouse(0, next ? -REEL_WHEEL_SCROLL : REEL_WHEEL_SCROLL);
-      const key = next ? 'down' : 'up';
-      libnut.keyToggle(key, 'down', []);
-      return libnut.keyToggle(key, 'up', []);
+      return isPageContext().then((pageCtx) => {
+        reelCtxPage = pageCtx;
+        if (reelCtxPage) return libnut.scrollMouse(0, next ? -PAGE_SCROLL : PAGE_SCROLL);
+        if (reelMode === 'wheel') return libnut.scrollMouse(0, next ? -REEL_WHEEL_SCROLL : REEL_WHEEL_SCROLL);
+        const key = next ? 'down' : 'up';
+        libnut.keyToggle(key, 'down', []);
+        return libnut.keyToggle(key, 'up', []);
+      });
     }
     case 'reelHold': {                                   // pose still held after firing
       if (!reelCtxPage) return;                          // reels: one step per gesture, as before
@@ -198,8 +207,13 @@ async function applyKnob(target, n) {
   const P = process.platform, up = n > 0, abs = Math.abs(n), pct = abs * 2;
   let out = '', native = false;
   if (target === 'volume') {
-    if (P === 'win32') {            // media keys => Windows shows its own volume flyout
-      await sh('powershell', ['-NoProfile', '-Command', `$w=New-Object -ComObject WScript.Shell;1..${abs}|%{$w.SendKeys([char]${up ? 175 : 174})}`]);
+    if (P === 'win32') {            // native SendInput media keys (<1ms) => Windows shows its own volume flyout
+      if (libnut) {
+        const key = up ? 'audio_vol_up' : 'audio_vol_down';
+        for (let i = 0; i < abs; i++) libnut.keyTap(key);
+      } else {
+        await sh('powershell', ['-NoProfile', '-Command', `$w=New-Object -ComObject WScript.Shell;1..${abs}|%{$w.SendKeys([char]${up ? 175 : 174})}`]);
+      }
       native = true;
     } else if (P === 'darwin') {
       out = await sh('osascript', ['-e', `set v to (output volume of (get volume settings)) ${up ? '+' : '-'} ${pct}`,
@@ -391,6 +405,7 @@ async function createWindow() {
   });
   win.setAlwaysOnTop(true, 'floating');
   win.setMenuBarVisibility(false);
+  if (process.platform === 'win32') win.removeMenu();
   perfMark('window created');
   win.once('ready-to-show', () => {
     perfMark('window shown');
@@ -436,6 +451,11 @@ ipcMain.on('tracking-active', (_e, active) => {
 ipcMain.on('perf', (_e, label, extra) => perfMark(`renderer: ${label}`, extra));
 
 app.commandLine.appendSwitch('log-level', '3');
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+app.commandLine.appendSwitch('disable-renderer-backgrounding');
+if (process.platform === 'win32') {
+  app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+}
 process.on('SIGTERM', () => { releaseIfDown(); app.exit(0); });
 app.whenReady().then(createWindow);
 app.on('before-quit', () => {
