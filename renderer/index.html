@@ -18,6 +18,16 @@
         </div>
         <h1>Air Control</h1>
       </div>
+
+      <div class="top-actions">
+        <button class="corner-pill" id="goto-practice" type="button" title="Run interactive walkthrough">Practice</button>
+        <button class="corner-pill accent" id="goto-gestures" type="button" title="Browse gesture animations">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polygon points="5 3 19 12 5 21 5 3" />
+          </svg>
+          <span>Gestures</span>
+        </button>
+      </div>
     </header>
 
     <!-- VIEW 0: ONBOARDING SCREEN -->
@@ -85,7 +95,7 @@
     </section>
 
     <!-- VIEW 1: LIVE CONTROL -->
-    <main id="view-live" class="view">
+    <main id="view-live" class="view live-view">
       <div class="stage-card" id="stage-card">
         <video id="video" playsinline muted></video>
         <canvas id="overlay"></canvas>
@@ -100,46 +110,28 @@
         </div>
       </div>
 
-      <div class="status-row">
-        <div id="msg">Loading hand model…</div>
-        <div id="last" class="last-chip"></div>
+      <div class="live-status">
+        <span id="msg">Loading hand model…</span>
+        <span id="last" class="last-chip"></span>
       </div>
 
-      <div class="live-strip">
-        <span>Need a refresher on hand poses?</span>
-        <div style="display:flex;gap:12px;">
-          <button class="link-btn" id="goto-gestures">View Animations</button>
-          <button class="link-btn" id="goto-practice">Interactive Practice</button>
+      <div class="live-controls">
+        <div class="ctrl-row">
+          <span class="ctrl-label">Sensitivity</span>
+          <div class="ctrl-slider-wrap">
+            <input id="sensitivity" type="range" min="0.3" max="2.5" step="0.05" value="0.75">
+            <output>0.75×</output>
+          </div>
         </div>
-      </div>
 
-      <details class="glass-details">
-        <summary>Preferences &amp; Diagnostics</summary>
-        <div class="settings-grid">
-          <label>Reach <input id="sensitivity" type="range" min="0.6" max="2" step="0.05"
-              value="1"><output></output></label>
-          <label>Smoothing <input id="smooth" type="range" min="0.3" max="3" step="0.1"
-              value="1.2"><output></output></label>
-          <label>Click tightness <input id="pinch" type="range" min="0.10" max="0.32" step="0.01"
-              value="0.22"><output></output></label>
-          <label>Reel hold (ms) <input id="dist" type="range" min="120" max="600" step="20"
-              value="220"><output></output></label>
-          <label>Reel method
-            <select id="reelMode">
-              <option value="keys">Auto · Arrow keys in reels</option>
-              <option value="wheel">Auto · Wheel in reels</option>
-              <option value="reels">Always one step (reels)</option>
-              <option value="page">Always continuous (pages)</option>
-            </select>
-          </label>
-          <label>Always on top <input id="pin" type="checkbox" checked></label>
-        </div>
-        <div class="settings-actions">
-          <button id="reset" class="btn">Reset Defaults</button>
-          <button id="rec" class="btn">Record</button>
-          <button id="savelog" class="btn">Save Last 2 Min</button>
-        </div>
-      </details>
+        <label class="ctrl-row ctrl-toggle-row" for="pin">
+          <span class="ctrl-label">Always on top</span>
+          <span class="apple-switch">
+            <input id="pin" type="checkbox" checked>
+            <span class="apple-switch-track"></span>
+          </span>
+        </label>
+      </div>
     </main>
 
     <!-- VIEW 2: UNIFIED INTERACTIVE PRACTICE -->

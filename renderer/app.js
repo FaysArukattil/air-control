@@ -12,55 +12,43 @@ let engine = null, landmarker = null, nutOk = true;
 let activeView = 'live'; // 'onboarding' | 'live' | 'practice' | 'gestures'
 
 // ---------- settings (persisted) ----------
-const KEY = 'air-control-settings-v5';
+const KEY = 'air-control-settings-v7';
 const ONBOARD_KEY = 'air-control-onboarded-v2';
-const SETTINGS = { sensitivity: 1, smooth: 1.2, pinch: DEFAULTS.pinchClose, dist: DEFAULTS.reelHoldMs, reelMode: 'keys', pin: true };
+const SETTINGS = { sensitivity: 0.75, pin: true };
 try { Object.assign(SETTINGS, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch { }
 
 function applySettings() {
-  const s = SETTINGS;
-  if (engine) engine.configure({ sensitivity: s.sensitivity, minCutoff: 0.96 / s.smooth, pinchClose: s.pinch, pinchOpen: Math.max(DEFAULTS.pinchOpen, s.pinch * 1.6), reelHoldMs: s.dist });
-  bridge.setPinned(s.pin);
-  bridge.setReelMode(s.reelMode);
-  try { localStorage.setItem(KEY, JSON.stringify(s)); } catch { }
+  if (engine) {
+    engine.configure({
+      sensitivity: SETTINGS.sensitivity,
+      minCutoff: 0.96 / 1.2,
+      pinchClose: DEFAULTS.pinchClose,
+      pinchOpen: Math.max(DEFAULTS.pinchOpen, DEFAULTS.pinchClose * 1.6),
+      reelHoldMs: DEFAULTS.reelHoldMs,
+    });
+  }
+  bridge.setPinned(SETTINGS.pin);
+  bridge.setReelMode('keys');
+  try { localStorage.setItem(KEY, JSON.stringify(SETTINGS)); } catch { }
 }
-for (const [id, key] of [['sensitivity', 'sensitivity'], ['smooth', 'smooth'], ['pinch', 'pinch'], ['dist', 'dist']]) {
-  const el = $(id); el.value = SETTINGS[key]; el.nextElementSibling.textContent = SETTINGS[key];
-  el.addEventListener('input', () => { SETTINGS[key] = +el.value; el.nextElementSibling.textContent = el.value; applySettings(); });
-}
-$('reelMode').value = SETTINGS.reelMode; $('reelMode').onchange = (e) => { SETTINGS.reelMode = e.target.value; applySettings(); };
-$('pin').checked = SETTINGS.pin; $('pin').onchange = (e) => { SETTINGS.pin = e.target.checked; applySettings(); };
-$('reset').onclick = () => {
-  Object.assign(SETTINGS, { sensitivity: DEFAULTS.sensitivity, smooth: 1.2, pinch: DEFAULTS.pinchClose, dist: DEFAULTS.reelHoldMs, reelMode: 'keys', pin: true });
-  $('reelMode').value = 'keys';
-  for (const [id, key] of [['sensitivity', 'sensitivity'], ['smooth', 'smooth'], ['pinch', 'pinch'], ['dist', 'dist']]) { $(id).value = SETTINGS[key]; $(id).nextElementSibling.textContent = SETTINGS[key]; }
-  $('pin').checked = true; applySettings();
+
+const sensEl = $('sensitivity');
+const formatSens = (v) => Number(v).toFixed(2).replace(/\.?0+$/, '') + '×';
+sensEl.value = SETTINGS.sensitivity;
+sensEl.nextElementSibling.textContent = formatSens(SETTINGS.sensitivity);
+sensEl.addEventListener('input', () => {
+  SETTINGS.sensitivity = +sensEl.value;
+  sensEl.nextElementSibling.textContent = formatSens(SETTINGS.sensitivity);
+  applySettings();
+});
+
+$('pin').checked = SETTINGS.pin;
+$('pin').onchange = (e) => {
+  SETTINGS.pin = e.target.checked;
+  applySettings();
 };
 
-// ---------- recorder ----------
-const ROLL_MS = 120000, MAX_ROWS = 40000;
-let rows = [], recording = false, frameEvents = [], lastReelText = '';
-const recMeta = () => JSON.stringify({ meta: 1, v: 2, when: new Date().toISOString(), screen: screenSize, settings: SETTINGS });
-function record(lm, now, aspect, info) {
-  const row = { t: +now.toFixed(1), a: +aspect.toFixed(4), m: info.mode };
-  if (lm) row.lm = lm.flatMap((p) => [+p.x.toFixed(4), +p.y.toFixed(4)]);
-  if (info.reel && info.reel.pose) row.r = info.reel;
-  if (frameEvents.length) row.ev = frameEvents;
-  rows.push(row);
-  if (!recording) { while (rows.length && now - rows[0].t > ROLL_MS) rows.shift(); }
-  else if (rows.length > MAX_ROWS) rows.shift();
-}
-$('rec').onclick = () => {
-  recording = !recording;
-  if (recording) rows = [];
-  $('rec').textContent = recording ? 'Stop Recording' : 'Record';
-};
-$('savelog').onclick = async () => {
-  if (!rows.length) return msg('Nothing recorded yet.');
-  const name = 'air-control-' + new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19) + '.jsonl';
-  const p = await bridge.saveLog(name, recMeta() + '\n' + rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
-  if (p) msg('Saved ' + rows.length + ' frames to ' + p);
-};
+let frameEvents = [], lastReelText = '';
 
 // ---------- navigation ----------
 let autoAdvanceTimer = null;
@@ -81,7 +69,9 @@ if (vCursorPath) {
 
 function syncVirtualCursor() {
   const show = activeView === 'practice' && handCursorActive;
-  $('v-cursor').classList.toggle('visible', show);
+  const vc = $('v-cursor');
+  vc.classList.toggle('visible', show);
+  if (!show) vc.classList.remove('paused');
   $('view-practice').classList.toggle('hand-active', show);
 }
 
@@ -118,7 +108,7 @@ $('onboard-start').onclick = () => {
 };
 
 // ---------- gesture gallery & spotlight modal ----------
-const CHALLENGE_INDEX_BY_GESTURE = { move: 0, clutch: 0, click: 1, rclick: 2, volume: 3, brightness: 4, reels: 5 };
+const CHALLENGE_INDEX_BY_GESTURE = { move: 0, clutch: 1, click: 2, rclick: 3, volume: 4, brightness: 5, reels: 6 };
 let spotlightGestureId = 'move';
 
 function openSpotlight(id) {
@@ -168,6 +158,12 @@ const CHALLENGES = [
     gestureId: 'move',
     title: 'Move the Cursor',
     desc: 'Steer onto each button to pop it — no tapping needed.',
+  },
+  {
+    id: 'clutch',
+    gestureId: 'clutch',
+    title: 'Pause & Reposition',
+    desc: 'Make a fist to freeze the cursor, then open palm to resume.',
   },
   {
     id: 'click',
@@ -223,6 +219,7 @@ const simState = {
   vx: window.innerWidth / 2,
   vy: window.innerHeight / 2,
   targets: makeRandomTargets(),
+  clutchPaused: false, clutchSeenPause: false, clutchSeenResume: false,
   menuOpen: false,
   vol: 50, volUp: false, volDn: false,
   bri: 55, briUp: false, briDn: false,
@@ -232,6 +229,7 @@ const simState = {
 function resetSimState() {
   Object.assign(simState, {
     targets: makeRandomTargets(),
+    clutchPaused: false, clutchSeenPause: false, clutchSeenResume: false,
     menuOpen: false,
     vol: 50, volUp: false, volDn: false,
     bri: 55, briUp: false, briDn: false,
@@ -315,6 +313,7 @@ function renderChallenge() {
   renderStepDots();
 
   $('arena').classList.toggle('is-reels', ch.id === 'reels');
+  if (ch.id !== 'clutch') $('v-cursor').classList.remove('paused');
   const stage = $('arena-stage');
   stage.innerHTML = '';
 
@@ -336,15 +335,33 @@ function renderChallenge() {
     const hits = simState.targets.filter((t) => t.hit).length;
     if (pracDone[0] && !autoAdvanceTimer) setFeedback('Cursor control complete.', true);
     else if (!pracDone[0]) setFeedback(`Move over ${3 - hits} remaining ${3 - hits === 1 ? 'button' : 'buttons'} — no tapping needed.`);
+  } else if (ch.id === 'clutch') {
+    const paused = simState.clutchPaused;
+    $('v-cursor').classList.toggle('paused', paused);
+    stage.innerHTML = `
+      <div class="pause-stage" id="pause-stage">
+        <div class="pause-pill ${paused ? 'is-paused' : ''}" id="pause-pill">
+          <span class="pause-dot"></span>
+          <span id="pause-state-text">${paused ? 'Paused — Move Hand Freely' : 'Cursor Active'}</span>
+        </div>
+        <p class="pause-sub">Make a fist to freeze the cursor on screen, reposition your hand, then open your palm to resume.</p>
+        <div class="check-chips">
+          <span class="check-chip ${simState.clutchSeenPause ? 'done' : ''}" id="chip-pause-fist">Fist to Pause ${simState.clutchSeenPause ? '✓' : ''}</span>
+          <span class="check-chip ${simState.clutchSeenResume ? 'done' : ''}" id="chip-pause-open">Palm to Resume ${simState.clutchSeenResume ? '✓' : ''}</span>
+        </div>
+      </div>
+    `;
+    if (pracDone[1] && !autoAdvanceTimer) setFeedback('Pause & resume complete.', true);
+    else if (!pracDone[1]) setFeedback('Move the cursor, close into a fist to pause it, then open your palm.');
   } else if (ch.id === 'click') {
     stage.innerHTML = `
-      <button type="button" class="sim-tap-btn ${pracDone[1] ? 'hit' : ''}" id="sim-tap-btn">
-        ${pracDone[1] ? 'Button Tapped ✓' : 'Pinch Thumb + Index Here'}
+      <button type="button" class="sim-tap-btn ${pracDone[2] ? 'hit' : ''}" id="sim-tap-btn">
+        ${pracDone[2] ? 'Button Tapped ✓' : 'Pinch Thumb + Index Here'}
       </button>
     `;
-    $('sim-tap-btn').onclick = () => completeChallenge(1);
-    if (pracDone[1] && !autoAdvanceTimer) setFeedback('Left tap complete. Pinch Next to continue.', true);
-    else if (!pracDone[1]) setFeedback('Aim over the pill button and pinch thumb + index.');
+    $('sim-tap-btn').onclick = () => completeChallenge(2);
+    if (pracDone[2] && !autoAdvanceTimer) setFeedback('Left tap complete. Pinch Next to continue.', true);
+    else if (!pracDone[2]) setFeedback('Aim over the pill button and pinch thumb + index.');
   } else if (ch.id === 'rclick') {
     stage.innerHTML = `
       <div class="sim-rclick-zone" id="sim-rclick-zone">
@@ -357,9 +374,9 @@ function renderChallenge() {
         </div>
       </div>
     `;
-    $('sim-rclick-zone').oncontextmenu = (e) => { e.preventDefault(); simState.menuOpen = true; completeChallenge(2); };
-    if (pracDone[2] && !autoAdvanceTimer) setFeedback('Context menu opened. Pinch Next to continue.', true);
-    else if (!pracDone[2]) setFeedback('Aim over the card and tap thumb + pinky.');
+    $('sim-rclick-zone').oncontextmenu = (e) => { e.preventDefault(); simState.menuOpen = true; completeChallenge(3); };
+    if (pracDone[3] && !autoAdvanceTimer) setFeedback('Context menu opened. Pinch Next to continue.', true);
+    else if (!pracDone[3]) setFeedback('Aim over the card and tap thumb + pinky.');
   } else if (ch.id === 'volume') {
     stage.innerHTML = `
       <div class="meter-box">
@@ -371,8 +388,8 @@ function renderChallenge() {
         </div>
       </div>
     `;
-    if (pracDone[3] && !autoAdvanceTimer) setFeedback('Volume control complete. Pinch Next to continue.', true);
-    else if (!pracDone[3]) setFeedback('Fist + thumb out: tilt up, then down.');
+    if (pracDone[4] && !autoAdvanceTimer) setFeedback('Volume control complete. Pinch Next to continue.', true);
+    else if (!pracDone[4]) setFeedback('Fist + thumb out: tilt up, then down.');
   } else if (ch.id === 'brightness') {
     const glow = 0.45 + (simState.bri / 100) * 0.55;
     const scale = 0.8 + (simState.bri / 100) * 0.35;
@@ -387,8 +404,8 @@ function renderChallenge() {
         </div>
       </div>
     `;
-    if (pracDone[4] && !autoAdvanceTimer) setFeedback('Brightness control complete. Pinch Next to continue.', true);
-    else if (!pracDone[4]) setFeedback('Shaka pose: tilt thumb up, then down.');
+    if (pracDone[5] && !autoAdvanceTimer) setFeedback('Brightness control complete. Pinch Next to continue.', true);
+    else if (!pracDone[5]) setFeedback('Shaka pose: tilt thumb up, then down.');
   } else if (ch.id === 'reels') {
     const N = REEL_ITEMS.length;
     const at = (off) => REEL_ITEMS[((simState.reelIdx + off) % N + N) % N];
@@ -446,7 +463,7 @@ function renderChallenge() {
       wheelLock = now + 420;
       swipeReel(e.deltaY > 0 ? 'next' : 'prev');
     }, { passive: false });
-    if (pracDone[5]) setFeedback('Infinite Reels active — keep scrolling or click Finish.', true);
+    if (pracDone[6]) setFeedback('Infinite Reels active — keep scrolling or click Finish.', true);
     else setFeedback('Hold V-sign for Next, then Rock-sign for Previous.');
   }
 }
@@ -465,7 +482,7 @@ function syncReelTrackDOM() {
     if (vid && vid.getAttribute('src') !== item.src) {
       vid.setAttribute('src', item.src);
       vid.load();
-      vid.play().catch(() => {});
+      vid.play().catch(() => { });
     }
     const av = s.querySelector('.reel-avatar');
     if (av) av.style.background = item.color;
@@ -503,8 +520,8 @@ function swipeReel(dir) {
     syncReelTrackDOM();
     reelBusy = false;
 
-    if (simState.reelNext && simState.reelPrev && !pracDone[5]) {
-      pracDone[5] = true;
+    if (simState.reelNext && simState.reelPrev && !pracDone[6]) {
+      pracDone[6] = true;
       renderStepDots();
       setFeedback('Infinite Reels active — keep scrolling or click Finish.', true);
     }
@@ -604,20 +621,20 @@ function handlePracticeEvent(ev) {
     setTimeout(() => vc.classList.remove('rclick'), 220);
     if (ch.id === 'rclick' && isCursorAt($('sim-rclick-zone'))) {
       simState.menuOpen = true;
-      completeChallenge(2);
+      completeChallenge(3);
     }
   } else if (ev.type === 'knob') {
     if (ev.target === 'volume' && ch.id === 'volume') {
       simState.vol = Math.min(100, Math.max(0, simState.vol + ev.amount * 4));
       if (ev.amount > 0) simState.volUp = true;
       if (ev.amount < 0) simState.volDn = true;
-      if (simState.volUp && simState.volDn) completeChallenge(3);
+      if (simState.volUp && simState.volDn) completeChallenge(4);
       else renderChallenge();
     } else if (ev.target === 'brightness' && ch.id === 'brightness') {
       simState.bri = Math.min(100, Math.max(10, simState.bri + ev.amount * 4));
       if (ev.amount > 0) simState.briUp = true;
       if (ev.amount < 0) simState.briDn = true;
-      if (simState.briUp && simState.briDn) completeChallenge(4);
+      if (simState.briUp && simState.briDn) completeChallenge(5);
       else renderChallenge();
     }
   } else if (ev.type === 'reel') {
@@ -746,7 +763,6 @@ function loop() {
     if (rv) { lastReelText = (rv.dir === 'next' ? 'Next' : 'Prev') + ' · ' + new Date().toLocaleTimeString(); $('last').textContent = 'Reel: ' + lastReelText; }
     const kt = frameEvents.find((e) => e.type === 'knobTarget');
     if (kt) $('last').textContent = 'Active: ' + kt.target;
-    record(lm, now, aspect, info);
     draw(lm, info);
   }
   (video.requestVideoFrameCallback ? video.requestVideoFrameCallback.bind(video) : requestAnimationFrame)(loop);
@@ -776,6 +792,35 @@ function drawLandmarksOn(targetCanvas, targetCtx, lm, color, info, drawVideoBg =
   }
 }
 
+function updateClutchDemo(info) {
+  const pill = $('pause-pill');
+  if (!pill) return;
+  const textEl = $('pause-state-text');
+  const fistChip = $('chip-pause-fist');
+  const openChip = $('chip-pause-open');
+  const vc = $('v-cursor');
+
+  if (info.mode === 'clutch') {
+    simState.clutchPaused = true;
+    simState.clutchSeenPause = true;
+    pill.classList.add('is-paused');
+    vc.classList.add('paused');
+    if (textEl) textEl.textContent = 'Paused — Move Hand Freely';
+    if (fistChip) { fistChip.classList.add('done'); fistChip.textContent = 'Fist to Pause ✓'; }
+    if (!pracDone[1]) setFeedback('Cursor paused! Move your fist around, then open your palm to resume.');
+  } else if (info.mode !== 'no hand') {
+    vc.classList.remove('paused');
+    if (simState.clutchPaused) {
+      simState.clutchPaused = false;
+      simState.clutchSeenResume = true;
+      pill.classList.remove('is-paused');
+      if (textEl) textEl.textContent = 'Cursor Active';
+      if (openChip) { openChip.classList.add('done'); openChip.textContent = 'Palm to Resume ✓'; }
+      if (simState.clutchSeenPause && !pracDone[1]) completeChallenge(1);
+    }
+  }
+}
+
 function draw(lm, info) {
   const color = MODE_COLOR[info.mode] || '#30d158';
   const pb = $('prog-bar'), rv = info.reel;
@@ -793,6 +838,7 @@ function draw(lm, info) {
     drawLandmarksOn(pipCanvas, pipCtx, lm, color, info, true);
     $('pip-mode').textContent = label;
     $('pip-mode').style.color = color;
+    if (CHALLENGES[pracIdx].id === 'clutch') updateClutchDemo(info);
   } else if (activeView === 'live') {
     drawLandmarksOn(canvas, ctx, lm, color, info, false);
     $('mode').textContent = label;
