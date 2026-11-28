@@ -38,9 +38,9 @@ Package **Air Control** for one-click unsigned distribution via GitHub Actions:
 - [x] Add unobtrusive `☕ Buy me a chai` link in Settings opening `<CHAI_URL>` via `shell.openExternal` (`renderer/index.html`, `renderer/styles.css`, `renderer/app.js`)
 
 ### Section 6: Verification
-- [ ] Run `npm test`
-- [ ] Validate `.github/workflows/release.yml` YAML
-- [ ] Run local `--dir` electron-builder sanity check and verify ad-hoc signature
+- [x] Run `npm test` (`all passed`)
+- [x] Validate `.github/workflows/release.yml` YAML (`YAML valid` via Ruby Psych)
+- [x] Run local `--dir` electron-builder sanity check (`dist/mac-arm64/Air Control.app`) and verify ad-hoc signature (`codesign --verify --deep --strict` OK)
 
 ## 4. Decisions made
 - **Model file (`models/hand_landmarker.task`)**: Keeping committed in git (already tracked at 7.5 MB; `scripts/fetch-model.mjs` skips cleanly if present and downloads if absent; ensures offline clones and deterministic CI builds without GCS flakiness).
@@ -67,7 +67,12 @@ Package **Air Control** for one-click unsigned distribution via GitHub Actions:
 - Make the GitHub repository public and test final `.exe` and `.dmg` installers on real Windows x64 and Apple Silicon hardware.
 
 ## 8. Next steps
-1. Complete Stage (f): run `npm test`, validate `.github/workflows/release.yml`, run final macOS `--dir` build check, mark all items `[x]` in `docs/PROGRESS.md`, add Completion summary, and commit.
+- Replace `<GITHUB_USER>`, `<REPO>`, and `<CHAI_URL>` placeholders across `package.json`, `README.md`, `LICENSE`, `CONTRIBUTING.md`, `.github/FUNDING.yml`, and `renderer/app.js`.
+- Push `main` and tag `v1.0.0` to trigger `.github/workflows/release.yml` on GitHub Actions.
+- Test the generated `Air-Control-Setup.exe` and `Air-Control-mac-arm64.dmg` installers on real Windows x64 and Apple Silicon hardware, and record `docs/demo.gif`.
 
 ## 9. Last updated
-- 2026-11-28 20:56 IST — Stage (e) complete (added unobtrusive in-app `☕ Buy me a chai` link via `bridge.openExternal`).
+- 2026-11-28 20:57 IST — Stage (f) complete; all checklist items finished and verified.
+
+## Completion summary
+All packaging, CI/CD release automation, open-source documentation, supporting GitHub files, and optional in-app support link tasks are complete and committed across stages (a)–(f). Local verification passed `npm test`, syntax checks, YAML parsing, and a macOS arm64 `--dir` build with strict ad-hoc signature verification; Windows NSIS building, `.dmg` packaging, and live installer execution remain to be verified on GitHub Actions and real target hardware.
