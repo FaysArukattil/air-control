@@ -1,6 +1,6 @@
 # Releasing Air Control
 
-Releases are built automatically by [`.github/workflows/release.yml`](../.github/workflows/release.yml) using GitHub Actions (`windows-latest` for `Air-Control-Setup.exe` and `macos-14` for `Air-Control-mac-arm64.dmg`).
+Releases are built automatically by [`.github/workflows/release.yml`](../.github/workflows/release.yml) using GitHub Actions (`windows-latest` for `Air-Control-Setup.exe` and `macos-15` for `Air-Control-mac-arm64.dmg`).
 
 ## Ship a New Release
 

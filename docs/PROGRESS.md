@@ -67,8 +67,10 @@ Package **Air Control** for one-click unsigned distribution via GitHub Actions:
 - Push `main` and tag `v1.0.0` to trigger `.github/workflows/release.yml` on GitHub Actions.
 - Test the generated `Air-Control-Setup.exe` and `Air-Control-mac-arm64.dmg` installers on real Windows x64 and Apple Silicon hardware, and record `docs/demo.gif`.
 
+- `macos-14` retired on Nov 2, 2026; updated `.github/workflows/release.yml` `build-mac` runner to `macos-15`.
+
 ## 9. Last updated
-- 2026-11-28 21:18 IST — Replaced all repository and Buy Me a Chai placeholders with `FaysArukattil`, `air-control`, and `https://www.buymeachai.in/faysarukattil`.
+- 2026-11-28 21:25 IST — Updated `build-mac` runner from retired `macos-14` to `macos-15`.
 
 ## Completion summary
 All packaging, CI/CD release automation, open-source documentation, supporting GitHub files, and optional in-app support link tasks are complete and committed across stages (a)–(f). Local verification passed `npm test`, syntax checks, YAML parsing, and a macOS arm64 `--dir` build with strict ad-hoc signature verification; Windows NSIS building, `.dmg` packaging, and live installer execution remain to be verified on GitHub Actions and real target hardware.
