@@ -107,6 +107,10 @@ function setView(view) {
   if (isRealControl(activeView) && !isRealControl(view)) {
     bridge.send({ type: 'up' });
   }
+  if (activeView === 'practice' && view !== 'practice') {
+    pressedPracticeEl = null;
+    $('arena-stage').innerHTML = '';
+  }
   activeView = view;
   handCursorActive = false;
   $('topbar').classList.toggle('hidden', view === 'onboarding' || view === 'practice');
@@ -117,9 +121,11 @@ function setView(view) {
   viewEl.classList.add('active');
   if (view === 'practice') {
     ensureTracker();
+    if (engine) engine.configure({ volumeEnabled: true, brightnessEnabled: true });
     renderChallenge();
-  } else if (isRealControl(view) && !trackerPromise) {
-    ensureTracker();
+  } else {
+    applySettings();
+    if (isRealControl(view) && !trackerPromise) ensureTracker();
   }
 }
 
@@ -335,7 +341,9 @@ function renderChallenge() {
   $('coach-title').textContent = ch.title;
   $('coach-desc').textContent = ch.desc;
   $('prac-prev').disabled = pracIdx === 0;
-  $('prac-next').textContent = pracIdx === CHALLENGES.length - 1 ? 'Finish' : 'Next';
+  const isLast = pracIdx === CHALLENGES.length - 1;
+  $('prac-next').textContent = isLast ? 'Finish' : 'Next';
+  $('prac-next').classList.toggle('is-finish', isLast);
   renderStepDots();
 
   $('arena').classList.toggle('is-reels', ch.id === 'reels');
@@ -404,32 +412,11 @@ function renderChallenge() {
     if (pracDone[3] && !autoAdvanceTimer) setFeedback('Context menu opened. Pinch Next to continue.', true);
     else if (!pracDone[3]) setFeedback('Aim over the card and tap thumb + pinky.');
   } else if (ch.id === 'volume') {
-    stage.innerHTML = `
-      <div class="meter-box">
-        <div class="meter-head"><span>Volume</span><span id="sim-meter-val">${simState.vol}%</span></div>
-        <div class="meter-track"><div class="meter-fill" id="sim-meter-fill" style="width:${simState.vol}%"></div></div>
-        <div class="check-chips">
-          <span class="check-chip ${simState.volUp ? 'done' : ''}" id="chip-knob-up">Tilt Up ${simState.volUp ? '✓' : ''}</span>
-          <span class="check-chip ${simState.volDn ? 'done' : ''}" id="chip-knob-dn">Tilt Down ${simState.volDn ? '✓' : ''}</span>
-        </div>
-      </div>
-    `;
+    stage.innerHTML = renderMeterCard('volume', simState.vol, simState.volUp, simState.volDn);
     if (pracDone[4] && !autoAdvanceTimer) setFeedback('Volume control complete. Pinch Next to continue.', true);
     else if (!pracDone[4]) setFeedback(simState.volUp ? 'Great! Now tilt thumb down to lower.' : simState.volDn ? 'Great! Now tilt thumb up to raise.' : 'Fist + thumb out: tilt up, then down.');
   } else if (ch.id === 'brightness') {
-    const glow = 0.45 + (simState.bri / 100) * 0.55;
-    const scale = 0.8 + (simState.bri / 100) * 0.35;
-    stage.innerHTML = `
-      <div class="meter-box" id="sim-bri-box" style="filter:brightness(${glow.toFixed(2)})">
-        <div class="sun-orb" id="sim-sun-orb" style="transform:scale(${scale.toFixed(2)})"></div>
-        <div class="meter-head"><span>Brightness</span><span id="sim-meter-val">${simState.bri}%</span></div>
-        <div class="meter-track"><div class="meter-fill" id="sim-meter-fill" style="width:${simState.bri}%"></div></div>
-        <div class="check-chips">
-          <span class="check-chip ${simState.briUp ? 'done' : ''}" id="chip-knob-up">Tilt Up ${simState.briUp ? '✓' : ''}</span>
-          <span class="check-chip ${simState.briDn ? 'done' : ''}" id="chip-knob-dn">Tilt Down ${simState.briDn ? '✓' : ''}</span>
-        </div>
-      </div>
-    `;
+    stage.innerHTML = renderMeterCard('brightness', simState.bri, simState.briUp, simState.briDn);
     if (pracDone[5] && !autoAdvanceTimer) setFeedback('Brightness control complete. Pinch Next to continue.', true);
     else if (!pracDone[5]) setFeedback(simState.briUp ? 'Great! Now tilt thumb down to dim.' : simState.briDn ? 'Great! Now tilt thumb up to brighten.' : 'Shaka pose: tilt thumb up, then down.');
   } else if (ch.id === 'reels') {
@@ -573,18 +560,79 @@ function isCursorAt(el, pad = 12) {
   return simState.vx >= r.left - pad && simState.vx <= r.right + pad && simState.vy >= r.top - pad && simState.vy <= r.bottom + pad;
 }
 
+function renderMeterCard(target, val, up, dn) {
+  const isVol = target === 'volume';
+  const ratio = Math.max(0, Math.min(1, val / 100));
+  const orbScale = (0.85 + ratio * 0.25).toFixed(2);
+  const orbShadow = `0 0 ${(12 + ratio * 28).toFixed(0)}px rgba(250, 204, 21, ${(0.25 + ratio * 0.65).toFixed(2)})`;
+  const badgeGlow = isVol
+    ? `0 0 ${(8 + ratio * 16).toFixed(0)}px rgba(56, 189, 248, ${(0.12 + ratio * 0.32).toFixed(2)})`
+    : `0 0 ${(8 + ratio * 18).toFixed(0)}px rgba(250, 204, 21, ${(0.12 + ratio * 0.38).toFixed(2)})`;
+  const iconHtml = isVol
+    ? `<svg class="meter-vol-svg" id="sim-vol-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor" fill-opacity="0.22"></polygon>
+        <path class="vol-wave" data-wave="1" d="M15.5 8.5a5 5 0 0 1 0 7" style="opacity:${val > 0 ? 1 : 0.15}"></path>
+        <path class="vol-wave" data-wave="2" d="M18.8 5.8a9 9 0 0 1 0 12.4" style="opacity:${val >= 45 ? 1 : 0.15}"></path>
+        <line data-mute="1" x1="21" y1="9" x2="15" y2="15" style="opacity:${val === 0 ? 1 : 0}"></line>
+      </svg>`
+    : `<div class="sun-orb" id="sim-sun-orb" style="transform:scale(${orbScale});box-shadow:${orbShadow}">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="4" fill="currentColor"></circle>
+          <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+        </svg>
+      </div>`;
+
+  return `
+    <div class="meter-box ${isVol ? 'meter-volume' : 'meter-brightness'}" id="${isVol ? 'sim-vol-box' : 'sim-bri-box'}">
+      <div class="meter-top">
+        <div class="meter-icon-badge" id="sim-meter-badge" style="box-shadow:${badgeGlow}">${iconHtml}</div>
+        <div class="meter-head">
+          <div class="meter-title-group">
+            <span class="meter-label">${isVol ? 'Volume' : 'Brightness'}</span>
+            <span class="meter-sub">${isVol ? 'Fist + thumb tilt' : 'Shaka + thumb tilt'}</span>
+          </div>
+          <span class="meter-val" id="sim-meter-val">${val}%</span>
+        </div>
+      </div>
+      <div class="meter-track"><div class="meter-fill" id="sim-meter-fill" style="width:${val}%"></div></div>
+      <div class="check-chips">
+        <span class="check-chip ${up ? 'done' : ''}" id="chip-knob-up">Tilt Up ${up ? '✓' : ''}</span>
+        <span class="check-chip ${dn ? 'done' : ''}" id="chip-knob-dn">Tilt Down ${dn ? '✓' : ''}</span>
+      </div>
+    </div>
+  `;
+}
+
 function updateKnobMeterDOM(target) {
   const isVol = target === 'volume';
   const val = isVol ? simState.vol : simState.bri;
+  const ratio = Math.max(0, Math.min(1, val / 100));
   const up = isVol ? simState.volUp : simState.briUp;
   const dn = isVol ? simState.volDn : simState.briDn;
-  const valEl = $('sim-meter-val'), fillEl = $('sim-meter-fill');
+  const valEl = $('sim-meter-val'), fillEl = $('sim-meter-fill'), badgeEl = $('sim-meter-badge');
   if (valEl) valEl.textContent = val + '%';
   if (fillEl) fillEl.style.width = val + '%';
-  if (!isVol) {
-    const box = $('sim-bri-box'), orb = $('sim-sun-orb');
-    if (box) box.style.filter = `brightness(${(0.45 + (val / 100) * 0.55).toFixed(2)})`;
-    if (orb) orb.style.transform = `scale(${(0.8 + (val / 100) * 0.35).toFixed(2)})`;
+  if (badgeEl) {
+    badgeEl.style.boxShadow = isVol
+      ? `0 0 ${(8 + ratio * 16).toFixed(0)}px rgba(56, 189, 248, ${(0.12 + ratio * 0.32).toFixed(2)})`
+      : `0 0 ${(8 + ratio * 18).toFixed(0)}px rgba(250, 204, 21, ${(0.12 + ratio * 0.38).toFixed(2)})`;
+  }
+  if (isVol) {
+    const svg = $('sim-vol-svg');
+    if (svg) {
+      const w1 = svg.querySelector('[data-wave="1"]');
+      const w2 = svg.querySelector('[data-wave="2"]');
+      const mute = svg.querySelector('[data-mute="1"]');
+      if (w1) w1.style.opacity = val > 0 ? '1' : '0.15';
+      if (w2) w2.style.opacity = val >= 45 ? '1' : '0.15';
+      if (mute) mute.style.opacity = val === 0 ? '1' : '0';
+    }
+  } else {
+    const orb = $('sim-sun-orb');
+    if (orb) {
+      orb.style.transform = `scale(${(0.85 + ratio * 0.25).toFixed(2)})`;
+      orb.style.boxShadow = `0 0 ${(12 + ratio * 28).toFixed(0)}px rgba(250, 204, 21, ${(0.25 + ratio * 0.65).toFixed(2)})`;
+    }
   }
   const cUp = $('chip-knob-up'), cDn = $('chip-knob-dn');
   if (cUp) { cUp.classList.toggle('done', up); cUp.textContent = 'Tilt Up' + (up ? ' ✓' : ''); }
@@ -638,7 +686,8 @@ function updatePracticeHovers() {
     ...document.querySelectorAll('#arena-stage .sim-touch-btn:not(.popped)'),
   ].filter(Boolean);
   for (const el of candidates) {
-    const h = isCursorAt(el, 12);
+    const pad = el.classList.contains('prac-nav-btn') || el === $('prac-skip-btn') ? 16 : 12;
+    const h = isCursorAt(el, pad);
     el.classList.toggle('sim-hover', h);
     if (h) anyHover = true;
   }
@@ -685,7 +734,7 @@ function handlePracticeEvent(ev) {
       ...document.querySelectorAll('.step-dot'),
     ].filter(Boolean);
     if (pressedPracticeEl) pressedPracticeEl.classList.remove('sim-pressed');
-    pressedPracticeEl = clickables.find((el) => isCursorAt(el, 14)) || null;
+    pressedPracticeEl = clickables.find((el) => isCursorAt(el, el.classList.contains('prac-nav-btn') ? 18 : 14)) || null;
     if (pressedPracticeEl) {
       pressedPracticeEl.classList.add('sim-pressed');
     } else if (ch.id === 'click' && !pracDone[2]) {
@@ -697,7 +746,7 @@ function handlePracticeEvent(ev) {
     pressedPracticeEl = null;
     if (target) {
       target.classList.remove('sim-pressed');
-      if (isCursorAt(target, 28)) target.click();
+      if (isCursorAt(target, 34)) target.click();
     }
   } else if (ev.type === 'rclick') {
     if (!handCursorActive && engine && engine.cursor) syncCursorFromEngine();
@@ -744,12 +793,14 @@ window.addEventListener('mousemove', (e) => {
   checkTouchTargets(performance.now() >= moveReadyAt);
 });
 
-$('prac-skip-btn').onclick = () => {
+function finishPractice() {
   try { localStorage.setItem(ONBOARD_KEY, '1'); } catch { }
   clearAutoAdvance();
   setView('live');
   ensureTracker();
-};
+}
+
+$('prac-skip-btn').onclick = finishPractice;
 $('prac-prev').onclick = () => {
   clearAutoAdvance();
   if (pracIdx > 0) { pracIdx--; renderChallenge(); }
@@ -760,8 +811,7 @@ $('prac-next').onclick = () => {
     pracIdx++;
     renderChallenge();
   } else {
-    setView('live');
-    ensureTracker();
+    finishPractice();
   }
 };
 $('gestures-back').onclick = () => setView('live');
@@ -769,15 +819,16 @@ $('gestures-back').onclick = () => setView('live');
 // ---------- engine wiring ----------
 function makeEngine() {
   engine = new GestureEngine((ev) => {
-    if (ev.type === 'knob' && ((ev.target === 'volume' && !SETTINGS.soundGesture) || (ev.target === 'brightness' && !SETTINGS.brightnessGesture))) return;
     if (ev.type !== 'move') frameEvents.push(ev);
     if (activeView === 'practice') {
       handlePracticeEvent(ev);
     } else if (activeView === 'live' || activeView === 'gestures') {
+      if (ev.type === 'knob' && ((ev.target === 'volume' && !SETTINGS.soundGesture) || (ev.target === 'brightness' && !SETTINGS.brightnessGesture))) return;
       bridge.send(ev);
     }
   }, screenSize);
   applySettings();
+  if (activeView === 'practice') engine.configure({ volumeEnabled: true, brightnessEnabled: true });
 }
 
 bridge.onInit((d) => {
