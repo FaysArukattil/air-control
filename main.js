@@ -300,6 +300,7 @@ ipcMain.handle('save-log', async (_e, name, text) => {
 ipcMain.on('pin', (_e, v) => win && win.setAlwaysOnTop(!!v, 'floating'));
 ipcMain.on('open-external', (_e, url) => { if (typeof url === 'string' && /^https:\/\//.test(url)) shell.openExternal(url); });
 
+app.commandLine.appendSwitch('log-level', '3');
 app.whenReady().then(createWindow);
 app.on('before-quit', () => { releaseIfDown(); });
 app.on('window-all-closed', () => app.quit());

@@ -377,32 +377,32 @@ function renderChallenge() {
   } else if (ch.id === 'volume') {
     stage.innerHTML = `
       <div class="meter-box">
-        <div class="meter-head"><span>Volume</span><span>${simState.vol}%</span></div>
-        <div class="meter-track"><div class="meter-fill" style="width:${simState.vol}%"></div></div>
+        <div class="meter-head"><span>Volume</span><span id="sim-meter-val">${simState.vol}%</span></div>
+        <div class="meter-track"><div class="meter-fill" id="sim-meter-fill" style="width:${simState.vol}%"></div></div>
         <div class="check-chips">
-          <span class="check-chip ${simState.volUp ? 'done' : ''}">Tilt Up ${simState.volUp ? '✓' : ''}</span>
-          <span class="check-chip ${simState.volDn ? 'done' : ''}">Tilt Down ${simState.volDn ? '✓' : ''}</span>
+          <span class="check-chip ${simState.volUp ? 'done' : ''}" id="chip-knob-up">Tilt Up ${simState.volUp ? '✓' : ''}</span>
+          <span class="check-chip ${simState.volDn ? 'done' : ''}" id="chip-knob-dn">Tilt Down ${simState.volDn ? '✓' : ''}</span>
         </div>
       </div>
     `;
     if (pracDone[4] && !autoAdvanceTimer) setFeedback('Volume control complete. Pinch Next to continue.', true);
-    else if (!pracDone[4]) setFeedback('Fist + thumb out: tilt up, then down.');
+    else if (!pracDone[4]) setFeedback(simState.volUp ? 'Great! Now tilt thumb down to lower.' : simState.volDn ? 'Great! Now tilt thumb up to raise.' : 'Fist + thumb out: tilt up, then down.');
   } else if (ch.id === 'brightness') {
     const glow = 0.45 + (simState.bri / 100) * 0.55;
     const scale = 0.8 + (simState.bri / 100) * 0.35;
     stage.innerHTML = `
-      <div class="meter-box" style="filter:brightness(${glow.toFixed(2)})">
-        <div class="sun-orb" style="transform:scale(${scale.toFixed(2)})"></div>
-        <div class="meter-head"><span>Brightness</span><span>${simState.bri}%</span></div>
-        <div class="meter-track"><div class="meter-fill" style="width:${simState.bri}%"></div></div>
+      <div class="meter-box" id="sim-bri-box" style="filter:brightness(${glow.toFixed(2)})">
+        <div class="sun-orb" id="sim-sun-orb" style="transform:scale(${scale.toFixed(2)})"></div>
+        <div class="meter-head"><span>Brightness</span><span id="sim-meter-val">${simState.bri}%</span></div>
+        <div class="meter-track"><div class="meter-fill" id="sim-meter-fill" style="width:${simState.bri}%"></div></div>
         <div class="check-chips">
-          <span class="check-chip ${simState.briUp ? 'done' : ''}">Tilt Up ${simState.briUp ? '✓' : ''}</span>
-          <span class="check-chip ${simState.briDn ? 'done' : ''}">Tilt Down ${simState.briDn ? '✓' : ''}</span>
+          <span class="check-chip ${simState.briUp ? 'done' : ''}" id="chip-knob-up">Tilt Up ${simState.briUp ? '✓' : ''}</span>
+          <span class="check-chip ${simState.briDn ? 'done' : ''}" id="chip-knob-dn">Tilt Down ${simState.briDn ? '✓' : ''}</span>
         </div>
       </div>
     `;
     if (pracDone[5] && !autoAdvanceTimer) setFeedback('Brightness control complete. Pinch Next to continue.', true);
-    else if (!pracDone[5]) setFeedback('Shaka pose: tilt thumb up, then down.');
+    else if (!pracDone[5]) setFeedback(simState.briUp ? 'Great! Now tilt thumb down to dim.' : simState.briDn ? 'Great! Now tilt thumb up to brighten.' : 'Shaka pose: tilt thumb up, then down.');
   } else if (ch.id === 'reels') {
     const N = REEL_ITEMS.length;
     const at = (off) => REEL_ITEMS[((simState.reelIdx + off) % N + N) % N];
@@ -463,6 +463,8 @@ function renderChallenge() {
     if (pracDone[6]) setFeedback('Infinite Reels active — keep scrolling or click Finish.', true);
     else setFeedback('Hold V-sign for Next, then Rock-sign for Previous.');
   }
+  pressedPracticeEl = null;
+  updatePracticeHovers();
 }
 
 let reelBusy = false;
@@ -514,7 +516,14 @@ function swipeReel(dir) {
     simState.reelIdx = ((simState.reelIdx + (dir === 'next' ? 1 : -1)) % N + N) % N;
     track.classList.remove('animating');
     track.style.transform = 'translate3d(0, -33.3333%, 0)';
-    syncReelTrackDOM();
+    if (N === 3 && track.children.length === 3) {
+      if (dir === 'next') track.appendChild(track.firstElementChild);
+      else track.prepend(track.lastElementChild);
+      const activeVid = track.children[1]?.querySelector('video');
+      if (activeVid && activeVid.paused) activeVid.play().catch(() => { });
+    } else {
+      syncReelTrackDOM();
+    }
     reelBusy = false;
 
     if (simState.reelNext && simState.reelPrev && !pracDone[6]) {
@@ -525,11 +534,37 @@ function swipeReel(dir) {
   }, 375);
 }
 
-function isCursorAt(el) {
+let pressedPracticeEl = null;
+let lastMousePos = { x: -1, y: -1 };
+
+function isCursorAt(el, pad = 12) {
   if (!el || el.disabled || el.offsetParent === null) return false;
   const r = el.getBoundingClientRect();
   if (r.width === 0 || r.height === 0) return false;
-  return simState.vx >= r.left - 8 && simState.vx <= r.right + 8 && simState.vy >= r.top - 8 && simState.vy <= r.bottom + 8;
+  return simState.vx >= r.left - pad && simState.vx <= r.right + pad && simState.vy >= r.top - pad && simState.vy <= r.bottom + pad;
+}
+
+function updateKnobMeterDOM(target) {
+  const isVol = target === 'volume';
+  const val = isVol ? simState.vol : simState.bri;
+  const up = isVol ? simState.volUp : simState.briUp;
+  const dn = isVol ? simState.volDn : simState.briDn;
+  const valEl = $('sim-meter-val'), fillEl = $('sim-meter-fill');
+  if (valEl) valEl.textContent = val + '%';
+  if (fillEl) fillEl.style.width = val + '%';
+  if (!isVol) {
+    const box = $('sim-bri-box'), orb = $('sim-sun-orb');
+    if (box) box.style.filter = `brightness(${(0.45 + (val / 100) * 0.55).toFixed(2)})`;
+    if (orb) orb.style.transform = `scale(${(0.8 + (val / 100) * 0.35).toFixed(2)})`;
+  }
+  const cUp = $('chip-knob-up'), cDn = $('chip-knob-dn');
+  if (cUp) { cUp.classList.toggle('done', up); cUp.textContent = 'Tilt Up' + (up ? ' ✓' : ''); }
+  if (cDn) { cDn.classList.toggle('done', dn); cDn.textContent = 'Tilt Down' + (dn ? ' ✓' : ''); }
+  const idx = isVol ? 4 : 5;
+  if (!pracDone[idx]) {
+    if (up && !dn) setFeedback(isVol ? 'Great! Now tilt thumb down to lower.' : 'Great! Now tilt thumb down to dim.');
+    else if (dn && !up) setFeedback(isVol ? 'Great! Now tilt thumb up to raise.' : 'Great! Now tilt thumb up to brighten.');
+  }
 }
 
 function checkTouchTargets(allowCheck) {
@@ -574,11 +609,24 @@ function updatePracticeHovers() {
     ...document.querySelectorAll('#arena-stage .sim-touch-btn:not(.popped)'),
   ].filter(Boolean);
   for (const el of candidates) {
-    const h = isCursorAt(el);
+    const h = isCursorAt(el, 12);
     el.classList.toggle('sim-hover', h);
     if (h) anyHover = true;
   }
   $('v-cursor').classList.toggle('hovering', anyHover);
+}
+
+function syncCursorFromEngine() {
+  if (!engine || !engine.cursor) return;
+  simState.vx = (engine.cursor.x / Math.max(1, screenSize.w)) * window.innerWidth;
+  simState.vy = (engine.cursor.y / Math.max(1, screenSize.h)) * window.innerHeight;
+  const vc = $('v-cursor');
+  vc.style.left = simState.vx.toFixed(1) + 'px';
+  vc.style.top = simState.vy.toFixed(1) + 'px';
+  if (!handCursorActive) {
+    handCursorActive = true;
+    syncVirtualCursor();
+  }
 }
 
 function handlePracticeEvent(ev) {
@@ -597,26 +645,36 @@ function handlePracticeEvent(ev) {
     updatePracticeHovers();
     checkTouchTargets(true);
   } else if (ev.type === 'down') {
+    if (!handCursorActive && engine && engine.cursor) syncCursorFromEngine();
     vc.classList.add('down');
+    updatePracticeHovers();
     const clickables = [
-      $('prac-skip-btn'),
       $('sim-tap-btn'),
+      $('prac-skip-btn'),
       $('prac-next'),
       $('prac-prev'),
       ...document.querySelectorAll('.step-dot'),
     ].filter(Boolean);
-    for (const el of clickables) {
-      if (isCursorAt(el)) {
-        el.click();
-        break;
-      }
+    if (pressedPracticeEl) pressedPracticeEl.classList.remove('sim-pressed');
+    pressedPracticeEl = clickables.find((el) => isCursorAt(el, 14)) || null;
+    if (pressedPracticeEl) {
+      pressedPracticeEl.classList.add('sim-pressed');
+    } else if (ch.id === 'click' && !pracDone[2]) {
+      setFeedback('Pinch detected — move the cursor onto the button first!');
     }
   } else if (ev.type === 'up') {
     vc.classList.remove('down');
+    const target = pressedPracticeEl;
+    pressedPracticeEl = null;
+    if (target) {
+      target.classList.remove('sim-pressed');
+      if (isCursorAt(target, 28)) target.click();
+    }
   } else if (ev.type === 'rclick') {
+    if (!handCursorActive && engine && engine.cursor) syncCursorFromEngine();
     vc.classList.add('rclick');
     setTimeout(() => vc.classList.remove('rclick'), 220);
-    if (ch.id === 'rclick' && isCursorAt($('sim-rclick-zone'))) {
+    if (ch.id === 'rclick' && isCursorAt($('sim-rclick-zone'), 16)) {
       simState.menuOpen = true;
       completeChallenge(3);
     }
@@ -625,14 +683,14 @@ function handlePracticeEvent(ev) {
       simState.vol = Math.min(100, Math.max(0, simState.vol + ev.amount * 4));
       if (ev.amount > 0) simState.volUp = true;
       if (ev.amount < 0) simState.volDn = true;
-      if (simState.volUp && simState.volDn) completeChallenge(4);
-      else renderChallenge();
+      updateKnobMeterDOM('volume');
+      if (simState.volUp && simState.volDn && !pracDone[4]) completeChallenge(4);
     } else if (ev.target === 'brightness' && ch.id === 'brightness') {
       simState.bri = Math.min(100, Math.max(10, simState.bri + ev.amount * 4));
       if (ev.amount > 0) simState.briUp = true;
       if (ev.amount < 0) simState.briDn = true;
-      if (simState.briUp && simState.briDn) completeChallenge(5);
-      else renderChallenge();
+      updateKnobMeterDOM('brightness');
+      if (simState.briUp && simState.briDn && !pracDone[5]) completeChallenge(5);
     }
   } else if (ev.type === 'reel') {
     if (ch.id === 'reels') {
@@ -641,9 +699,12 @@ function handlePracticeEvent(ev) {
   }
 }
 
-// Mouse fallback inside Practice: hide #v-cursor so only the device's single native pointer is shown
+// Mouse fallback inside Practice: ignore synthetic 0-delta mousemove events so #v-cursor isn't hidden unintentionally
 window.addEventListener('mousemove', (e) => {
   if (activeView !== 'practice') return;
+  const distMoved = lastMousePos.x < 0 ? 99 : Math.hypot(e.clientX - lastMousePos.x, e.clientY - lastMousePos.y);
+  lastMousePos = { x: e.clientX, y: e.clientY };
+  if (handCursorActive && distMoved < 4) return;
   if (handCursorActive) {
     handCursorActive = false;
     syncVirtualCursor();
@@ -743,8 +804,8 @@ async function start() {
   }
 }
 
-const MODE_LABEL = { 'no hand': 'No hand', point: 'Moving', pinch: 'Aiming', hold: 'Left Down', drag: 'Dragging', rhold: 'Right Click', scroll: 'Scrolling', reel: 'Reels', reelDone: 'Reel Done', clutch: 'Paused (Fist)', knob: 'Knob' };
-const MODE_COLOR = { pinch: '#ffd60a', hold: '#ff453a', drag: '#ff453a', rhold: '#0a84ff', scroll: '#0a84ff', knob: '#0a84ff', reel: '#0a84ff', reelDone: '#30d158', clutch: '#9ca3af', point: '#30d158', 'no hand': '#6b7280' };
+const MODE_LABEL = { 'no hand': 'No hand', point: 'Moving', pinch: 'Aiming', hold: 'Left Down', drag: 'Dragging', rhold: 'Right Click', scroll: 'Scrolling', reel: 'Reels', reelDone: 'Reel Done', clutch: 'Paused (Fist)', knob: 'Knob', volume: 'Volume', brightness: 'Brightness' };
+const MODE_COLOR = { pinch: '#ffd60a', hold: '#ff453a', drag: '#ff453a', rhold: '#0a84ff', scroll: '#0a84ff', knob: '#0a84ff', volume: '#0a84ff', brightness: '#ffd60a', reel: '#0a84ff', reelDone: '#30d158', clutch: '#9ca3af', point: '#30d158', 'no hand': '#6b7280' };
 let lastVideoTime = -1;
 
 function loop() {
@@ -783,7 +844,7 @@ function drawLandmarksOn(targetCanvas, targetCtx, lm, color, info, drawVideoBg =
       const p = lm[idx];
       targetCtx.beginPath();
       targetCtx.arc(p.x * targetCanvas.width, p.y * targetCanvas.height, 4.5, 0, 7);
-      targetCtx.fillStyle = ['pinch', 'hold', 'drag', 'rhold', 'scroll', 'knob', 'reel', 'reelDone'].includes(info.mode) ? color : 'rgba(255,255,255,0.72)';
+      targetCtx.fillStyle = ['pinch', 'hold', 'drag', 'rhold', 'scroll', 'knob', 'volume', 'brightness', 'reel', 'reelDone'].includes(info.mode) ? color : 'rgba(255,255,255,0.72)';
       targetCtx.fill();
     }
   }
@@ -829,7 +890,9 @@ function draw(lm, info) {
   const rn = rv && rv.kind === 'prev' ? 'Previous' : 'Next';
   if (info.mode === 'reel' && rv) label = rn + '…';
   else if (info.mode === 'reelDone') label = rn + ' · Relax pose';
-  if (info.mode === 'knob' && info.knob) label = (info.knob.target === 'volume' ? 'Volume' : 'Brightness') + (info.knob.dir > 0 ? ' Up' : info.knob.dir < 0 ? ' Down' : ' Ready');
+  if ((info.mode === 'volume' || info.mode === 'brightness' || info.mode === 'knob') && info.knob && info.knob.target) {
+    label = (info.knob.target === 'volume' ? 'Volume' : 'Brightness') + (info.knob.dir > 0 ? ' Up' : info.knob.dir < 0 ? ' Down' : ' Ready');
+  }
 
   if (activeView === 'practice') {
     drawLandmarksOn(pipCanvas, pipCtx, lm, color, info, true);

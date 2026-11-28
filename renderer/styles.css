@@ -1126,6 +1126,13 @@ body {
   transform: scale(1.05);
 }
 
+.sim-tap-btn.sim-pressed,
+.btn.sim-pressed,
+.prac-mini-btn.sim-pressed {
+  transform: scale(0.96) !important;
+  filter: brightness(0.92);
+}
+
 .sim-tap-btn.hit {
   border-color: rgba(48, 209, 88, 0.7);
   background: rgba(48, 209, 88, 0.16);
