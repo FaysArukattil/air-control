@@ -536,6 +536,9 @@ function renderChallenge() {
     stage.innerHTML = `
       <div class="reel-pod glass">
         <div class="reel-phone" id="reel-phone">
+          <div class="reel-segs" id="sim-reel-segs" aria-hidden="true">
+            ${REEL_ITEMS.map((_, i) => `<span class="reel-seg ${i === simState.reelIdx ? 'active' : ''}"></span>`).join('')}
+          </div>
           <div class="reel-island" aria-hidden="true"></div>
           <div class="reel-chrome-top">
             <span>Reels</span>
@@ -560,9 +563,15 @@ function renderChallenge() {
           <div class="reel-hold-track" aria-hidden="true">
             <div class="reel-hold-fill" id="sim-reel-hold"></div>
           </div>
+          <div class="reel-quick-nav">
+            <button type="button" class="reel-qbtn glass glass-interactive" id="btn-reel-prev" aria-label="Previous reel">↑ Prev</button>
+            <button type="button" class="reel-qbtn glass glass-interactive" id="btn-reel-next" aria-label="Next reel">↓ Next</button>
+          </div>
         </div>
       </div>
     `;
+    $('btn-reel-prev').onclick = () => swipeReel('prev');
+    $('btn-reel-next').onclick = () => swipeReel('next');
     let wheelLock = 0;
     $('reel-phone').addEventListener('wheel', (e) => {
       e.preventDefault();
@@ -627,6 +636,8 @@ function swipeReel(dir) {
     simState.reelIdx = ((simState.reelIdx + (dir === 'next' ? 1 : -1)) % N + N) % N;
     const ctr = $('sim-reel-counter');
     if (ctr) ctr.textContent = `${simState.reelIdx + 1}/${N}`;
+    const segs = $('sim-reel-segs');
+    if (segs) [...segs.children].forEach((el, i) => el.classList.toggle('active', i === simState.reelIdx));
     track.classList.remove('animating');
     track.style.transform = 'translate3d(0, -33.3333%, 0)';
     if (N === 3 && track.children.length === 3) {
