@@ -1,0 +1,133 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify tag matches package.json version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          TAG_VER="${GITHUB_REF_NAME#v}"
+          PKG_VER=$(node -p "require('./package.json').version")
+          if [ "$TAG_VER" != "$PKG_VER" ]; then
+            echo "Error: tag v$TAG_VER does not match package.json version $PKG_VER"
+            exit 1
+          fi
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - run: npm ci
+      - run: npm test
+
+  build-windows:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - run: npm ci
+
+      - name: Verify MediaPipe hand model (>= 5 MB)
+        run: |
+          node -e "const s=require('fs').statSync('models/hand_landmarker.task').size; if(s<5*1024*1024) throw new Error('Model missing or too small: '+s); console.log('Model size:', s);"
+
+      - run: npm run dist:win
+
+      - name: Verify Windows installer exists
+        shell: bash
+        run: test -f dist/Air-Control-Setup.exe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: dist/Air-Control-Setup.exe
+          if-no-files-found: error
+
+  build-mac:
+    needs: test
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - run: npm ci
+
+      - name: Verify MediaPipe hand model (>= 5 MB)
+        run: |
+          node -e "const s=require('fs').statSync('models/hand_landmarker.task').size; if(s<5*1024*1024) throw new Error('Model missing or too small: '+s); console.log('Model size:', s);"
+
+      - run: npm run dist:mac
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+
+      - name: Verify ad-hoc signature and DMG output
+        run: |
+          codesign --verify --deep --strict --verbose=2 "dist/mac-arm64/Air Control.app"
+          test -f dist/Air-Control-mac-arm64.dmg
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-installer
+          path: dist/Air-Control-mac-arm64.dmg
+          if-no-files-found: error
+
+  release:
+    runs-on: ubuntu-latest
+    needs: [build-windows, build-mac]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          merge-multiple: true
+
+      - name: Verify release artifacts
+        run: |
+          test -f release-artifacts/Air-Control-Setup.exe
+          test -f release-artifacts/Air-Control-mac-arm64.dmg
+          ls -lh release-artifacts/
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            release-artifacts/Air-Control-Setup.exe
+            release-artifacts/Air-Control-mac-arm64.dmg
+          body: |
+            ## How to install
+
+            > **Note:** Releases are built directly from this open-source repository via GitHub Actions and are **unsigned** (no paid Apple Developer or Windows code-signing certificate).
+
+            ### Windows (`Air-Control-Setup.exe`)
+            1. Download and run `Air-Control-Setup.exe` (64-bit Windows 10/11, Intel & AMD).
+            2. If Windows SmartScreen appears, click **More info** → **Run anyway**.
+
+            ### macOS Apple Silicon (`Air-Control-mac-arm64.dmg`)
+            1. Open `Air-Control-mac-arm64.dmg` (Apple Silicon M1/M2/M3/M4) and drag **Air Control** to **Applications**.
+            2. On first launch, if blocked by Gatekeeper, go to **System Settings → Privacy & Security** and click **Open Anyway** (or run `xattr -cr "/Applications/Air Control.app"` if macOS says the app is damaged).
+            3. Grant **Camera** and **Accessibility** permissions when prompted, then restart the app.

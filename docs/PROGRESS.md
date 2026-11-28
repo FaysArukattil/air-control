@@ -20,7 +20,7 @@ Package **Air Control** for one-click unsigned distribution via GitHub Actions:
 - [x] Verify `build/icon.png` (1024x1024), `build/icon.ico` (includes 256x256), `build/icon.icns` (valid)
 
 ### Section 2: GitHub Actions (`.github/workflows/release.yml`)
-- [ ] Create `test`, `build-windows`, `build-mac`, and `release` jobs with tag/version match check and `workflow_dispatch` support
+- [x] Create `test`, `build-windows`, `build-mac`, and `release` jobs with tag/version match check and `workflow_dispatch` support (`.github/workflows/release.yml`)
 
 ### Section 3: `README.md`
 - [x] Audit codebase for runtime network requests (confirmed local-only at runtime; GCS download only in `scripts/fetch-model.mjs` during install)
@@ -52,10 +52,11 @@ Package **Air Control** for one-click unsigned distribution via GitHub Actions:
 - **Local `--dir` macOS arm64 sanity build**: Passed (`dist/mac-arm64/Air Control.app`); `scripts/adhoc-sign.js` signed and verified `--deep --strict`, `libnut.node` and `permissions.node` were unpacked under `app.asar.unpacked`, and `Info.plist` kept Camera + Accessibility usage descriptions.
 
 ## 6. Files changed/added
-- `docs/PROGRESS.md` (created)
+- `docs/PROGRESS.md` (created, updated)
 - `package.json` (updated metadata, version `1.0.0`, MIT license, `dist:win`/`dist:mac` scripts, `build` config)
 - `scripts/adhoc-sign.js` (created)
 - `main.js` (updated `resolveStaticAsset` for `app.asar.unpacked` and packaged dock icon guard)
+- `.github/workflows/release.yml` (created)
 
 ## 7. Blocked / needs user
 - Replace `<GITHUB_USER>`, `<REPO>`, and `<CHAI_URL>` placeholders before tagging `v1.0.0`.
@@ -63,9 +64,9 @@ Package **Air Control** for one-click unsigned distribution via GitHub Actions:
 - Make the GitHub repository public and test final `.exe` and `.dmg` installers on real Windows x64 and Apple Silicon hardware.
 
 ## 8. Next steps
-1. Complete Stage (b): create `.github/workflows/release.yml`, validate YAML, update `docs/PROGRESS.md`, and commit.
-2. Complete Stage (c): create `LICENSE`, `CONTRIBUTING.md`, issue templates, `.github/FUNDING.yml`, `docs/RELEASING.md`, update `.gitignore`, update `docs/PROGRESS.md`, and commit.
-3. Complete Stage (d): rewrite `README.md`, update `docs/PROGRESS.md`, and commit.
+1. Complete Stage (c): create `LICENSE`, `CONTRIBUTING.md`, issue templates, `.github/FUNDING.yml`, `docs/RELEASING.md`, review `.gitignore`, update `docs/PROGRESS.md`, and commit.
+2. Complete Stage (d): rewrite `README.md`, update `docs/PROGRESS.md`, and commit.
+3. Complete Stage (e) & (f): add optional in-app support link in Settings, run final verification, update `docs/PROGRESS.md`, and commit.
 
 ## 9. Last updated
-- 2026-11-28 20:53 IST — Stage (a) complete and verified with local macOS arm64 `--dir` build & ad-hoc `codesign --verify`.
+- 2026-11-28 20:54 IST — Stage (b) complete (`.github/workflows/release.yml` created & YAML-validated).
