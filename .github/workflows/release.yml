@@ -129,5 +129,5 @@ jobs:
 
             ### macOS Apple Silicon (`Air-Control-mac-arm64.dmg`)
             1. Open `Air-Control-mac-arm64.dmg` (Apple Silicon M1/M2/M3/M4) and drag **Air Control** to **Applications**.
-            2. On first launch, if blocked by Gatekeeper, go to **System Settings → Privacy & Security** and click **Open Anyway** (or run `xattr -cr "/Applications/Air Control.app"` if macOS says the app is damaged).
+            2. On first launch, if macOS says *"“Air Control” Not Opened — Apple could not verify..."*, click **Done**, open **System Settings → Privacy & Security → Security**, and click **Open Anyway** (or run `xattr -cr "/Applications/Air Control.app"` in Terminal).
             3. Grant **Camera** and **Accessibility** permissions when prompted, then restart the app.

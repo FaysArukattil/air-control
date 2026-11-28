@@ -85,8 +85,8 @@ Air Control is **free forever**—no ads, no accounts, no tracking, and no telem
 1. Download **`Air-Control-mac-arm64.dmg`** from the button above (requires an Apple Silicon M1/M2/M3/M4 Mac).
 2. Open the `.dmg` and drag **Air Control** into your **Applications** folder.
 3. On first launch, because the app is unsigned (no paid Apple Developer certificate):
-   - If macOS blocks opening it, go to **System Settings → Privacy & Security**, scroll down, and click **Open Anyway**.
-   - If macOS says *"Air Control is damaged and can't be opened"*, open **Terminal** and clear the download quarantine attribute:
+   - If macOS says *"“Air Control” Not Opened — Apple could not verify “Air Control” is free of malware..."*, click **Done**, open **System Settings → Privacy & Security**, scroll down to **Security**, and click **Open Anyway** (then **Open Anyway** again and enter your password / Touch ID).
+   - Alternatively (or if macOS says *"Air Control is damaged and can't be opened"*), open **Terminal** and clear the download quarantine attribute:
      ```bash
      xattr -cr "/Applications/Air Control.app"
      ```
