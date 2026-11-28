@@ -152,6 +152,8 @@ All packaging, CI/CD release automation, open-source documentation, supporting G
   - Added non-`en` `.lproj` stripping inside `Electron Framework.framework` in `scripts/trim-locales.js` (removed 54 directories, `-40 MB` `.app`).
   - Final local build: `Air Control.app` `298 MB → 220 MB`, `app.asar` `55 MB → 17 MB`, `Air-Control-mac-arm64.dmg` `129.2 MB → 96.5 MB` (`92.0 MiB`, **-25.3%**); verified inside-out Mach-O signing + `FINAL_PACKAGED_SMOKE_OK` + live `14.54 ms` steady-state detection + `npm test` (`all passed`).
   - Wrote full report in `docs/PERFORMANCE.md` and added concise `Performance` section in `README.md`.
+- **Follow-up (macOS Accessibility & Camera Prompt Polish)**:
+  - Fixed `main.js` & `renderer/app.js` so Accessibility/Camera popups never repeat after permission is granted or repeat every launch per build (`consumeOnceFlag`, quiet `isTrustedAccessibilityClient(false)` check first, direct **Open Accessibility Settings** / **Open Camera Settings** deep-link buttons, and `accessibilityOk` gated status hint).
 
 ## Phase 3 Next Steps
 1. Bump `"version"` to `"1.0.2"` in `package.json`, commit, push `main`, and tag `v1.0.2`.

@@ -283,6 +283,27 @@ async function releaseIfDown() {
 // ---------- permissions ----------
 const isSmokeTest = process.env.AIR_CONTROL_SMOKE === '1';
 
+function getBinaryTag() {
+  try {
+    return `${app.getVersion()}:${Math.trunc(fs.statSync(process.execPath).mtimeMs)}`;
+  } catch {
+    return app.getVersion();
+  }
+}
+
+function consumeOnceFlag(name) {
+  try {
+    const flagPath = path.join(app.getPath('userData'), name);
+    const tag = getBinaryTag();
+    if (fs.existsSync(flagPath) && fs.readFileSync(flagPath, 'utf8').trim() === tag) return false;
+    fs.mkdirSync(path.dirname(flagPath), { recursive: true });
+    fs.writeFileSync(flagPath, tag);
+    return true;
+  } catch {
+    return true;
+  }
+}
+
 async function ensureCameraAccess() {
   if (process.platform !== 'darwin') return true;
   const status = systemPreferences.getMediaAccessStatus('camera');
@@ -292,31 +313,47 @@ async function ensureCameraAccess() {
   }
   if (status === 'granted') return true;
   const granted = await systemPreferences.askForMediaAccess('camera');
-  if (!granted) {
-    dialog.showMessageBox({
+  if (!granted && consumeOnceFlag('.camera-prompted')) {
+    const res = await dialog.showMessageBox(win || undefined, {
       type: 'warning',
       title: 'Camera Permission Needed',
       message: 'Allow Air Control in System Settings > Privacy & Security > Camera, then restart the app.',
+      buttons: ['Open Camera Settings', 'OK'],
+      defaultId: 0,
     });
+    if (res.response === 0) {
+      shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_Camera');
+    }
   }
   return granted;
 }
 
 function ensureAccessibilityAccess() {
   if (process.platform !== 'darwin') return true;
+  const trustedQuiet = systemPreferences.isTrustedAccessibilityClient(false);
   if (isSmokeTest) {
-    const trusted = systemPreferences.isTrustedAccessibilityClient(false);
-    console.log('[smoke] accessibility trusted:', trusted);
-    return trusted;
+    console.log('[smoke] accessibility trusted:', trustedQuiet);
+    return trustedQuiet;
   }
+  if (trustedQuiet) return true;
+
+  // Trigger the native macOS Accessibility prompt & show guidance only once per build
+  if (!consumeOnceFlag('.a11y-prompted')) return false;
+
   const trusted = systemPreferences.isTrustedAccessibilityClient(true);
   if (!trusted) {
-    dialog.showMessageBox({
+    dialog.showMessageBox(win || undefined, {
       type: 'info',
       title: 'Accessibility Permission Needed',
       message: 'Allow Air Control in System Settings > Privacy & Security > Accessibility, then restart the app.',
-      detail: 'If you replaced an older version of Air Control, remove it from the Accessibility list (-) and add the new one (+).',
-    });
+      detail: 'If Air Control is already listed from an earlier version, select it, click minus (-) to remove it, click (+) to add Air Control again, and restart.',
+      buttons: ['Open Accessibility Settings', 'OK'],
+      defaultId: 0,
+    }).then((res) => {
+      if (res.response === 0) {
+        shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility');
+      }
+    }).catch(() => { });
   }
   return trusted;
 }
@@ -362,9 +399,10 @@ async function createWindow() {
   });
   win.webContents.on('did-finish-load', async () => {
     const nutOk = await nutPromise;
+    const accessibilityOk = process.platform !== 'darwin' || systemPreferences.isTrustedAccessibilityClient(false);
     if (isSmokeTest) console.log(`[smoke] loaded nutOk=${nutOk} screen=${screenSize.w}x${screenSize.h}`);
     if (win && !win.isDestroyed()) {
-      win.webContents.send('init', { screen: screenSize, nutOk, platform: process.platform });
+      win.webContents.send('init', { screen: screenSize, nutOk, accessibilityOk, platform: process.platform });
     }
   });
   const urlParams = [];

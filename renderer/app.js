@@ -989,8 +989,8 @@ function makeEngine() {
 bridge.onInit((d) => {
   screenSize = d.screen; nutOk = d.nutOk;
   if (engine) engine.screen = screenSize; else makeEngine();
-  if (!nutOk) msg('Could not load the native input module (nut.js). Run "npm install" again; gestures are visible but will not move the cursor.', true);
-  if (d.platform === 'darwin') msg('Allow Air Control in System Settings > Privacy & Security > Accessibility if the cursor does not move.');
+  if (!nutOk) msg('Could not load the native input module (libnut). Run "npm install" again; gestures are visible but will not move the cursor.', true);
+  else if (d.platform === 'darwin' && d.accessibilityOk === false) msg('Allow Air Control in System Settings > Privacy & Security > Accessibility if the cursor does not move.');
 });
 
 // ---------- camera + model ----------
