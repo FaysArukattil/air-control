@@ -35,7 +35,7 @@ Package **Air Control** for one-click unsigned distribution via GitHub Actions:
 - [x] Review/update `.gitignore` (`dist/`, `node_modules/`, `.DS_Store`, `*.log`; `models/hand_landmarker.task` kept committed)
 
 ### Section 5: Optional in-app support link
-- [ ] Add unobtrusive `☕ Buy me a chai` link in Settings opening `<CHAI_URL>` via `shell.openExternal`
+- [x] Add unobtrusive `☕ Buy me a chai` link in Settings opening `<CHAI_URL>` via `shell.openExternal` (`renderer/index.html`, `renderer/styles.css`, `renderer/app.js`)
 
 ### Section 6: Verification
 - [ ] Run `npm test`
@@ -59,6 +59,7 @@ Package **Air Control** for one-click unsigned distribution via GitHub Actions:
 - `.github/workflows/release.yml` (created)
 - `LICENSE`, `CONTRIBUTING.md`, `.github/ISSUE_TEMPLATE/bug_report.md`, `.github/ISSUE_TEMPLATE/feature_request.md`, `.github/FUNDING.yml`, `docs/RELEASING.md` (created)
 - `README.md` (rewritten)
+- `renderer/index.html`, `renderer/styles.css`, `renderer/app.js` (added unobtrusive `☕ Buy me a chai` support footer in Live view)
 
 ## 7. Blocked / needs user
 - Replace `<GITHUB_USER>`, `<REPO>`, and `<CHAI_URL>` placeholders before tagging `v1.0.0`.
@@ -66,8 +67,7 @@ Package **Air Control** for one-click unsigned distribution via GitHub Actions:
 - Make the GitHub repository public and test final `.exe` and `.dmg` installers on real Windows x64 and Apple Silicon hardware.
 
 ## 8. Next steps
-1. Complete Stage (e): add unobtrusive `☕ Buy me a chai` link in Settings opening `<CHAI_URL>` via `shell.openExternal`, update `docs/PROGRESS.md`, and commit.
-2. Complete Stage (f): run final `npm test`, YAML validation, and local `--dir` build checks, update `docs/PROGRESS.md`, and commit.
+1. Complete Stage (f): run `npm test`, validate `.github/workflows/release.yml`, run final macOS `--dir` build check, mark all items `[x]` in `docs/PROGRESS.md`, add Completion summary, and commit.
 
 ## 9. Last updated
-- 2026-11-28 20:56 IST — Stage (d) complete (`README.md` rewritten with verified claims and all 12 sections).
+- 2026-11-28 20:56 IST — Stage (e) complete (added unobtrusive in-app `☕ Buy me a chai` link via `bridge.openExternal`).

@@ -118,6 +118,10 @@ $('reset-settings')?.addEventListener('click', () => {
   applySettings();
 });
 
+$('support-chai')?.addEventListener('click', () => {
+  bridge.openExternal('<CHAI_URL>');
+});
+
 syncSettingsUI();
 
 let frameEvents = [], lastReelText = '';
