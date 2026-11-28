@@ -128,6 +128,7 @@ function setView(view) {
     if (engine) engine.configure({ volumeEnabled: true, brightnessEnabled: true });
     renderChallenge();
   } else {
+    if (view === 'gestures' && !$('gallery-grid').children.length) buildGestureGallery();
     applySettings();
     if (isRealControl(view) && !trackerPromise) ensureTracker();
   }
@@ -870,27 +871,38 @@ bridge.onInit((d) => {
 });
 
 // ---------- camera + model ----------
+let landmarkerPromise = null;
+function ensureLandmarker() {
+  if (landmarkerPromise) return landmarkerPromise;
+  landmarkerPromise = (async () => {
+    const vision = await import('/node_modules/@mediapipe/tasks-vision/vision_bundle.mjs');
+    const fileset = await vision.FilesetResolver.forVisionTasks('/node_modules/@mediapipe/tasks-vision/wasm');
+    const make = (delegate) => vision.HandLandmarker.createFromOptions(fileset, {
+      baseOptions: { modelAssetPath: '/models/hand_landmarker.task', delegate },
+      runningMode: 'VIDEO', numHands: 1,
+      minHandDetectionConfidence: 0.6, minHandPresenceConfidence: 0.6, minTrackingConfidence: 0.6,
+    });
+    try { landmarker = await make('GPU'); } catch { landmarker = await make('CPU'); }
+    window.DrawingUtils = vision.DrawingUtils; window.HandLandmarkerClass = vision.HandLandmarker;
+    return landmarker;
+  })();
+  return landmarkerPromise;
+}
+
 let trackerPromise = null;
 function ensureTracker() {
   if (trackerPromise) return trackerPromise;
   trackerPromise = (async () => {
     if (!engine) makeEngine();
-    try {
+    const camTask = (async () => {
       const stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480, frameRate: { ideal: 60, min: 30 } }, audio: false });
-      video.srcObject = stream; await video.play();
-    } catch (e) { return msg('Camera unavailable: ' + e.message, true); }
+      video.srcObject = stream;
+      await video.play();
+    })();
+    const modelTask = ensureLandmarker();
 
-    try {
-      const vision = await import('/node_modules/@mediapipe/tasks-vision/vision_bundle.mjs');
-      const fileset = await vision.FilesetResolver.forVisionTasks('/node_modules/@mediapipe/tasks-vision/wasm');
-      const make = (delegate) => vision.HandLandmarker.createFromOptions(fileset, {
-        baseOptions: { modelAssetPath: '/models/hand_landmarker.task', delegate },
-        runningMode: 'VIDEO', numHands: 1,
-        minHandDetectionConfidence: 0.6, minHandPresenceConfidence: 0.6, minTrackingConfidence: 0.6,
-      });
-      try { landmarker = await make('GPU'); } catch { landmarker = await make('CPU'); }
-      window.DrawingUtils = vision.DrawingUtils; window.HandLandmarkerClass = vision.HandLandmarker;
-    } catch (e) {
+    try { await camTask; } catch (e) { return msg('Camera unavailable: ' + e.message, true); }
+    try { await modelTask; } catch (e) {
       return msg('Hand model failed to load: ' + e.message + '. Run "npm run model" to download models/hand_landmarker.task.', true);
     }
     if (nutOk) msg('Ready. Open palm steers cursor, fist pauses, pinch clicks, V/Rock scrolls, thumb poses adjust volume & brightness.');
@@ -900,13 +912,13 @@ function ensureTracker() {
 }
 
 async function start() {
-  buildGestureGallery();
   let onboarded = false;
   try { onboarded = !!localStorage.getItem(ONBOARD_KEY); } catch { }
   setView(onboarded ? 'live' : 'onboarding');
 
-  // Start Move animation immediately on onboarding without artificial startup delay
   if (!onboarded) {
+    // Warm up MediaPipe + first practice clip in background so clicking Get Started is instant
+    ensureLandmarker().catch(() => { });
     preloadClip('move');
     startHandAnimationLoop();
   } else {

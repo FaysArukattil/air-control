@@ -260,8 +260,8 @@ async function ensurePermissions() {
 // ---------- window ----------
 async function createWindow() {
   const port = await startServer();
-  const nutOk = await loadNut();
-  await ensurePermissions();
+  const nutPromise = loadNut();
+  const permPromise = ensurePermissions();
 
   session.defaultSession.setPermissionRequestHandler((_wc, perm, cb) => cb(perm === 'media'));
 
@@ -277,7 +277,7 @@ async function createWindow() {
     icon: winIcon,
     show: false,
     alwaysOnTop: true,
-    backgroundColor: '#0b0c0f',
+    backgroundColor: '#07090f',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true, nodeIntegration: false, backgroundThrottling: false,
@@ -286,7 +286,13 @@ async function createWindow() {
   win.setAlwaysOnTop(true, 'floating');
   win.setMenuBarVisibility(false);
   win.once('ready-to-show', () => win.show());
-  win.webContents.on('did-finish-load', () => win.webContents.send('init', { screen: screenSize, nutOk, platform: process.platform }));
+  win.webContents.on('did-finish-load', async () => {
+    const nutOk = await nutPromise;
+    await permPromise;
+    if (win && !win.isDestroyed()) {
+      win.webContents.send('init', { screen: screenSize, nutOk, platform: process.platform });
+    }
+  });
   await win.loadURL(`http://127.0.0.1:${port}/renderer/index.html`);
 }
 

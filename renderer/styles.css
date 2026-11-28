@@ -440,22 +440,7 @@ input:focus-visible,
 }
 
 #view-onboarding.active .anim-step {
-  opacity: 0;
-  animation: appleReveal 0.36s var(--spring-ease) forwards;
-}
-
-#view-onboarding.active .anim-s1 { animation-delay: 0.02s; }
-#view-onboarding.active .anim-s2 { animation-delay: 0.05s; }
-#view-onboarding.active .anim-s3 { animation-delay: 0.08s; }
-#view-onboarding.active .anim-s4 { animation-delay: 0.11s; }
-#view-onboarding.active .anim-s5 { animation-delay: 0.14s; }
-#view-onboarding.active .anim-s6 { animation-delay: 0.17s; }
-#view-onboarding.active .anim-s7 { animation-delay: 0.20s; }
-#view-onboarding.active .anim-s8 { animation-delay: 0.24s; }
-
-@keyframes appleReveal {
-  from { opacity: 0; transform: translate3d(0, 10px, 0); }
-  to { opacity: 1; transform: translate3d(0, 0, 0); }
+  opacity: 1;
 }
 
 /* ---------- VIEW 1: LIVE CAMERA & CONTROLS ---------- */
@@ -1281,6 +1266,11 @@ input:focus-visible,
   border-radius: var(--radius-md);
   text-align: center;
   position: relative;
+  overflow: visible;
+}
+
+.sim-rclick-zone::after {
+  display: none;
 }
 
 .sim-rclick-zone.sim-hover,
@@ -1291,17 +1281,17 @@ input:focus-visible,
 
 .sim-ctx-menu {
   position: absolute;
-  left: 52%;
-  top: 56%;
+  left: 56%;
+  top: 46%;
   transform: translate(6px, -8px) scale(0.92);
-  width: 166px;
+  width: 168px;
   border-radius: var(--radius-sm);
   padding: 6px;
   opacity: 0;
   pointer-events: none;
   transition: transform 0.16s var(--spring-ease), opacity 0.14s ease;
   text-align: left;
-  z-index: 6;
+  z-index: 12;
 }
 
 .sim-ctx-menu.open {
