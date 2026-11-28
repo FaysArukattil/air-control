@@ -74,3 +74,28 @@ Package **Air Control** for one-click unsigned distribution via GitHub Actions:
 
 ## Completion summary
 All packaging, CI/CD release automation, open-source documentation, supporting GitHub files, and optional in-app support link tasks are complete and committed across stages (a)–(f). Local verification passed `npm test`, syntax checks, YAML parsing, and a macOS arm64 `--dir` build with strict ad-hoc signature verification; Windows NSIS building, `.dmg` packaging, and live installer execution remain to be verified on GitHub Actions and real target hardware.
+
+---
+
+# Phase 2: Mac install fix, one-line installers, README restructure
+
+## Phase 2 Checklist
+- [x] Step 1: Diagnose nested Mach-O signing/arch & fix inside-out ad-hoc signing (`scripts/adhoc-sign.js`)
+- [ ] Step 2: Audit & harden `main.js` native load error handling, macOS permissions flow, and Info.plist / launch diagnostics
+- [ ] Step 3: Add CI Mach-O, DMG mount, quarantine clear, and headless launch verification in `.github/workflows/release.yml`
+- [ ] Step 4: Create & syntax-check `install-mac.sh` and `install-windows.ps1`
+- [ ] Step 5: Audit dependency licenses & create `THIRD_PARTY_NOTICES.md`
+- [ ] Step 6: Verify zero runtime network calls & rewrite `README.md` with full Phase 2 structure
+- [ ] Step 7: Create `docs/MAC-DEBUG.md` and finalize documentation
+
+## Phase 2 Findings & Notes
+- **Stage 1 (Signing & Arch Diagnosis)**:
+  - Host checked: `macOS 27.2.1`, `arm64`.
+  - Audited all **17** Mach-O binaries inside `dist/mac-arm64/Air Control.app`: all frameworks, helpers, libraries, and main executable are `arm64`; `libnut.node` and `permissions.node` in `app.asar.unpacked` are universal `x86_64 arm64` fat binaries.
+  - Tested `mac.identity: "-"` in `electron-builder`: failed (`0 valid identities found` in keychain) and left 11 nested Mach-O binaries failing strict verification. Kept `mac.identity: null` with custom `afterSign` hook.
+  - Rewrote `scripts/adhoc-sign.js` to perform explicit **inside-out** signing (`--force --sign - --timestamp=none`) from deepest Mach-O binaries (`*.node`, `*.dylib`, `*.so`, helper executables) -> nested `.framework` / `.app` bundles -> outer `Air Control.app`, followed by per-Mach-O `--strict` + bundle `--deep --strict --verbose=2` verification.
+  - Verified `npm run dist:mac` produces `dist/Air-Control-mac-arm64.dmg` containing `Air Control.app` and `Applications -> /Applications` symlink; verified packaged binary stays running cleanly (`ELECTRON_ENABLE_LOGGING=1`, with `ELECTRON_RUN_AS_NODE` unset).
+- **Network audit (pre-Stage 6)**: `main.js`, `preload.js`, `renderer/` make zero background network calls at runtime (`main.js` uses `127.0.0.1` loopback only; `renderer/app.js` only opens `https://www.buymeachai.in/faysarukattil` on user click; `scripts/fetch-model.mjs` only fetches the model during `postinstall`).
+
+## Phase 2 Next Steps
+1. Verify `Info.plist` keys (`NSCameraUsageDescription`, `NSAccessibilityUsageDescription`), harden `loadNut()` and `ensurePermissions()` in `main.js` (unpacked path + error/permission dialogs), commit Stage 2.
