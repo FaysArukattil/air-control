@@ -77,7 +77,8 @@ function syncVirtualCursor() {
 
 function setView(view) {
   clearAutoAdvance();
-  if (activeView === 'live' && view !== 'live') {
+  const isRealControl = (v) => v === 'live' || v === 'gestures';
+  if (isRealControl(activeView) && !isRealControl(view)) {
     bridge.send({ type: 'up' });
   }
   activeView = view;
@@ -91,6 +92,8 @@ function setView(view) {
   if (view === 'practice') {
     ensureTracker();
     renderChallenge();
+  } else if (isRealControl(view) && !trackerPromise) {
+    ensureTracker();
   }
 }
 
@@ -743,7 +746,7 @@ function makeEngine() {
     if (ev.type !== 'move') frameEvents.push(ev);
     if (activeView === 'practice') {
       handlePracticeEvent(ev);
-    } else if (activeView === 'live') {
+    } else if (activeView === 'live' || activeView === 'gestures') {
       bridge.send(ev);
     }
   }, screenSize);
