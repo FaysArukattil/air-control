@@ -12,11 +12,22 @@
   <a href="https://github.com/FaysArukattil/air-control/releases/latest"><img src="https://img.shields.io/github/v/release/FaysArukattil/air-control?style=flat-square&color=0a84ff" alt="Latest Release"></a>
   <a href="https://github.com/FaysArukattil/air-control/releases"><img src="https://img.shields.io/github/downloads/FaysArukattil/air-control/total?style=flat-square&color=30d158" alt="Downloads"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="MIT License"></a>
-  <img src="https://img.shields.io/badge/platforms-Windows%20%7C%20macOS-lightgrey?style=flat-square" alt="Platforms: Windows | macOS">
+  <img src="https://img.shields.io/badge/platforms-Windows%20%7C%20macOS-lightgrey?style=flat-square" alt="Platforms: Windows and macOS">
   <img src="https://img.shields.io/badge/Open%20Source-100%25-brightgreen?style=flat-square" alt="Open Source">
   <img src="https://img.shields.io/badge/processing-100%25%20on--device-0a84ff?style=flat-square" alt="100% on-device">
   <a href="https://github.com/FaysArukattil/air-control/stargazers"><img src="https://img.shields.io/github/stars/FaysArukattil/air-control?style=flat-square" alt="GitHub Stars"></a>
   <a href="https://www.buymeachai.in/faysarukattil"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Chai-%E2%98%95-ff9f0a?style=flat-square" alt="Buy Me a Chai"></a>
+</p>
+
+<p align="center">
+  <a href="#download">Download</a> ·
+  <a href="#-easiest-install-10-seconds-no-security-warnings">One-line install</a> ·
+  <a href="#manual-install">Manual install</a> ·
+  <a href="#gestures">Gestures</a> ·
+  <a href="#privacy">Privacy</a> ·
+  <a href="#troubleshooting--faq">FAQ</a> ·
+  <a href="#support-the-project">Support</a> ·
+  <a href="#run-from-source-developers">Developers</a>
 </p>
 
 ---
@@ -46,52 +57,73 @@
   <sub>
     <strong>Windows:</strong> Windows 10/11 · 64-bit · Intel &amp; AMD
     &nbsp;&nbsp;|&nbsp;&nbsp;
-    <strong>Mac:</strong> macOS · Apple Silicon M1/M2/M3/M4
+    <strong>Mac:</strong> macOS · Apple Silicon M1 or newer
   </sub>
   <br>
   <sub>
     <a href="https://github.com/FaysArukattil/air-control/releases">All releases &amp; changelog</a>
     &nbsp;·&nbsp;
-    Not sure which Mac you have? Open <strong>Apple menu () → About This Mac</strong> — look for <strong>Chip: Apple M...</strong>
+    Which Mac do you have? Open <strong>Apple menu () → About This Mac</strong> — look for <strong>Apple M...</strong>
   </sub>
 </p>
 
 ---
 
-## Free & 100% Open Source
+## ⚡ Easiest install (10 seconds, no security warnings)
 
-Air Control is **free forever**—no ads, no accounts, no tracking, and no telemetry. The full source code is public under the [MIT License](LICENSE), so anyone can read, audit, fork, and modify it. The model is bundled with the app and all hand tracking runs locally on your machine with zero runtime network requests.
+### macOS (Apple Silicon)
+Press **⌘ + Space**, type **Terminal**, press **Enter**, paste this command, and press **Enter**:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/FaysArukattil/air-control/main/install-mac.sh | bash
+```
+
+### Windows (64-bit)
+Press the **Windows** key, type **PowerShell**, press **Enter**, paste this command, and press **Enter**:
+
+```powershell
+irm https://raw.githubusercontent.com/FaysArukattil/air-control/main/install-windows.ps1 | iex
+```
+
+Both scripts are short and readable in this repo ([install-mac.sh](install-mac.sh), [install-windows.ps1](install-windows.ps1)) so you can check exactly what they do before running them.
 
 ---
 
-## Install
+## Free & 100% Open Source
+
+Air Control is **free forever** — no ads, no accounts, no tracking, and no telemetry. The source is public under the **MIT license**: free to use, copy, modify and share, including commercially — just keep the copyright notice (provided as-is, with no warranty). Anyone can read, audit, fork, or modify the code.
+
+The hand-tracking model (`hand_landmarker.task`) is bundled inside the installer and everything runs locally on-device with no background runtime network requests. *(Only `npm install` during developer setup fetches the model if missing, and the optional Chai link opens in your browser only if you click it.)*
+
+---
+
+## Manual install
+
+If you downloaded the `.exe` or `.dmg` directly from the buttons above:
 
 <details>
 <summary><strong>Windows (Air-Control-Setup.exe)</strong></summary>
 
-1. Download **`Air-Control-Setup.exe`** from the button above.
-2. Double-click the installer (it installs per-user with no administrator prompt needed and creates desktop & Start Menu shortcuts).
-3. If **Windows SmartScreen** shows *"Windows protected your PC"*:
-   - Click **More info**
-   - Click **Run anyway**
-   - *Why does this appear?* Paid Windows code-signing certificates cost hundreds of dollars per year. Air Control's code is completely public and every release installer is built directly from this repository by GitHub Actions.
-4. Launch **Air Control** and allow webcam access if prompted.
+1. Download and run **`Air-Control-Setup.exe`** (installs per-user with no administrator prompt and adds desktop & Start Menu shortcuts).
+2. If **Windows SmartScreen** shows *"Windows protected your PC"*:
+   - Click **More info** → **Run anyway**.
+   - *Why does this appear?* Paid Windows code-signing certificates cost hundreds of dollars per year. Air Control's code is public and release installers are built directly from this source by GitHub Actions.
+3. Launch **Air Control** and allow webcam access if prompted.
 
 </details>
 
 <details>
 <summary><strong>macOS Apple Silicon (Air-Control-mac-arm64.dmg)</strong></summary>
 
-1. Download **`Air-Control-mac-arm64.dmg`** from the button above (requires an Apple Silicon M1/M2/M3/M4 Mac).
-2. Open the `.dmg` and drag **Air Control** into your **Applications** folder.
-3. On first launch, because the app is unsigned (no paid Apple Developer certificate):
-   - If macOS says *"“Air Control” Not Opened — Apple could not verify “Air Control” is free of malware..."*, click **Done**, open **System Settings → Privacy & Security**, scroll down to **Security**, and click **Open Anyway** (then **Open Anyway** again and enter your password / Touch ID).
-   - Alternatively (or if macOS says *"Air Control is damaged and can't be opened"*), open **Terminal** and clear the download quarantine attribute:
+1. Open **`Air-Control-mac-arm64.dmg`** and drag **Air Control** into your **Applications** folder. Always open it from **Applications**, not from the mounted `.dmg`.
+2. On first launch, because the build is unsigned (no paid Apple Developer account):
+   - If macOS says *"“Air Control” Not Opened — Apple could not verify..."*, click **Done**, then open **System Settings → Privacy & Security**, scroll down, and click **Open Anyway** *(available for about an hour after you try opening it; right-click → Open no longer works on macOS Sequoia and later)*.
+   - If macOS says *"Air Control is damaged and can't be opened"*, clear the browser download attribute in Terminal:
      ```bash
      xattr -cr "/Applications/Air Control.app"
      ```
-     Then open **Air Control** again.
-4. Grant **Camera** and **Accessibility** permissions (**System Settings → Privacy & Security → Accessibility**) when prompted, then restart the app so cursor and keyboard control can take effect.
+     Then open **Air Control** again from **Applications**.
+3. Grant **Camera** and **Accessibility** (**System Settings → Privacy & Security → Accessibility**) when prompted, then restart **Air Control**.
 
 </details>
 
@@ -101,9 +133,9 @@ Air Control is **free forever**—no ads, no accounts, no tracking, and no telem
 
 - **Hands-free cursor & clicks** — steer smoothly with your open palm, pinch thumb + index to left-click or drag, and tap thumb + pinky to right-click.
 - **Clutch / pause** — close your hand into a fist to "lift the mouse" and reposition your arm without moving the pointer.
-- **Built-in interactive practice simulator** — learn all 7 gestures step by step right inside the app without moving your real OS cursor.
+- **Built-in interactive practice simulator** — learn all gestures step by step right inside the app without moving your real OS cursor.
 - **System volume & brightness** — adjust sound and screen brightness with thumb tilts (each can be toggled off independently in Settings).
-- **Reels & page scrolling** — step through Instagram Reels, YouTube Shorts, TikTok, or Snapchat Spotlight with V-sign / Rock-sign, or scroll continuously on regular pages.
+- **Reels & page scrolling** — step through Instagram Reels, YouTube Shorts, TikTok, or Snapchat Spotlight with V-sign / Rock-sign, or scroll continuously on regular web pages.
 - **Tunable sensitivity & always-on-top** — adjust cursor sensitivity (`0.3×–2.5×`) with a one-click **Reset to Defaults**.
 
 ---
@@ -135,10 +167,10 @@ Air Control is **free forever**—no ads, no accounts, no tracking, and no telem
 
 ### Using reels
 
-1. Click the reel or short video once so the browser/app window has focus.
+1. Click the reel or short video once so the browser or app window has focus.
 2. Hold a **V-sign** (index + middle up, ring + pinky folded) for ~0.2 s → **Next reel**.
 3. Hold a **Rock-sign** (index + pinky up, middle + ring folded) for ~0.2 s → **Previous reel**.
-4. Relax your hand or change shape to re-arm before triggering the next step. On normal web pages (detected automatically from the active window title), holding the pose continues scrolling smoothly.
+4. Relax your hand or change pose before triggering the next step. On normal web pages (detected automatically from the active window title), holding the pose scrolls continuously.
 
 ### Tips for best results
 
@@ -151,26 +183,30 @@ Air Control is **free forever**—no ads, no accounts, no tracking, and no telem
 ## How it works
 
 - **Electron** hosts the desktop window and a local `127.0.0.1` loopback server for renderer assets and WASM files.
-- **MediaPipe Hand Landmarker** runs 100% on-device in the renderer (`GPU` with automatic `CPU` fallback) to extract 21 3D hand landmarks per frame.
-- **`@nut-tree-fork/nut-js`** translates pure JS gesture events from `renderer/gestures.mjs` into native OS mouse and keyboard input on Windows and macOS.
+- **MediaPipe Hand Landmarker** runs 100% on-device in the renderer (`GPU` with automatic `CPU` fallback) to track 21 3D hand landmarks per frame.
+- **`@nut-tree-fork/nut-js`** translates pure JS gesture events from [`renderer/gestures.mjs`](renderer/gestures.mjs) into real OS mouse and keyboard input on Windows and macOS.
 
 ---
 
 ## Privacy
 
-- **100% local processing:** webcam frames are analyzed in memory on your device and are never saved, recorded, or uploaded anywhere.
-- **No external runtime network requests:** the `hand_landmarker.task` model is bundled inside the installer (external download only occurs during developer `npm install` if the model file is missing).
-- **No accounts, analytics, or telemetry:** settings are stored only locally in the app's `localStorage`.
+- **100% local processing:** webcam frames are processed in memory on your device and are never recorded, stored, or uploaded.
+- **Zero runtime network calls:** `hand_landmarker.task` is bundled inside the app; only developer setup (`npm install`) fetches the model from MediaPipe if missing, and external links open only when clicked.
+- **No accounts, analytics, or telemetry:** settings stay locally in Electron's `localStorage`.
 
 ---
 
 ## Troubleshooting / FAQ
 
-- **Camera not detected / black preview:** Ensure no other app is exclusively locking the webcam, and grant Camera access to Air Control in OS privacy settings.
-- **Cursor doesn't move on macOS:** Open **System Settings → Privacy & Security → Accessibility**, enable **Air Control**, and restart the app.
-- **Can't control admin windows on Windows:** Windows UIPI blocks non-elevated apps from sending input to elevated (Run as Administrator) windows.
-- **Laggy or jittery tracking:** Improve front lighting, keep your hand 40–70 cm from the lens, and avoid bright backlighting behind you. You can also adjust **Sensitivity** or disable **Sound / Brightness gestures** in Settings if you don't use them.
-- **Antivirus / SmartScreen / Gatekeeper warning:** Releases are unsigned open-source builds compiled directly by GitHub Actions; follow the [Install](#install) steps above or inspect/build from source yourself.
+- **macOS says *"“Air Control” Not Opened — Apple could not verify..."*:** Click **Done** (not Move to Bin), open **System Settings → Privacy & Security → Security → Open Anyway**, or use the [one-line Mac installer](#-easiest-install-10-seconds-no-security-warnings).
+- **macOS says *"Air Control is damaged and can't be opened"*:** Open **Terminal** and run `xattr -cr "/Applications/Air Control.app"`, then reopen from **Applications**.
+- **Cursor doesn't move on Mac:** Open **System Settings → Privacy & Security → Accessibility** and enable **Air Control**, then restart the app. *If you updated Air Control, select the old entry, click `-` to remove it, click `+` to re-add `/Applications/Air Control.app`, and restart.*
+- **Camera not working / black preview:** Ensure no other app exclusively holds the webcam, and enable Camera access for **Air Control** in OS privacy settings.
+- **Must run from `/Applications` (Mac):** Drag **Air Control.app** into `/Applications` before opening; launching from inside the read-only `.dmg` triggers Gatekeeper and permission issues.
+- **Can't control admin windows on Windows:** Windows UIPI blocks non-elevated apps from controlling elevated (*Run as Administrator*) windows.
+- **Laggy or jittery tracking:** Add soft front lighting, sit 40–70 cm from the lens, avoid strong backlighting, and adjust **Sensitivity** (or turn off Sound/Brightness gestures in Settings if unused).
+- **Antivirus / SmartScreen false positives:** Unsigned open-source binaries commonly trigger reputation warnings until signed with expensive commercial certificates. Releases are compiled transparently via GitHub Actions, and you can build from source locally.
+- **How to collect Mac diagnostics:** See [docs/MAC-DEBUG.md](docs/MAC-DEBUG.md) for the exact diagnostic commands to attach to a bug report.
 
 ---
 
@@ -193,12 +229,10 @@ Starring and sharing the repository also helps a lot!
 ```bash
 git clone https://github.com/FaysArukattil/air-control.git
 cd air-control
-npm install        # runs postinstall to ensure models/hand_landmarker.task is present
+npm install        # ensures models/hand_landmarker.task is present
 npm start          # launch Electron app
 npm test           # run gesture-engine unit tests (no camera required)
 ```
-
-If the model download during `npm install` is blocked, run `npm run model` later or download `hand_landmarker.task` manually from Google's MediaPipe storage into `models/hand_landmarker.task`.
 
 ### Build installers locally
 
@@ -207,17 +241,17 @@ npm run dist:win   # builds dist/Air-Control-Setup.exe (Windows x64 NSIS)
 npm run dist:mac   # builds dist/Air-Control-mac-arm64.dmg (macOS Apple Silicon)
 ```
 
-See [docs/RELEASING.md](docs/RELEASING.md) for the GitHub Actions tag-and-release workflow.
+See [docs/RELEASING.md](docs/RELEASING.md) for the GitHub Actions release workflow.
 
 ---
 
 ## Contributing
 
-Contributions are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, PR guidelines, and bug report instructions.
+Contributions are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) for setup instructions, PR guidelines, and bug reports.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+[MIT License](LICENSE) — free to use, copy, modify and share, including commercially. Just keep the copyright notice. Provided as-is, with no warranty. See also [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Acknowledgements
 

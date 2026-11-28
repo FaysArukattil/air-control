@@ -85,7 +85,7 @@ All packaging, CI/CD release automation, open-source documentation, supporting G
 - [x] Step 3: Add CI Mach-O, DMG mount, quarantine clear, and headless launch verification in `.github/workflows/release.yml`
 - [x] Step 4: Create & syntax-check `install-mac.sh` and `install-windows.ps1`
 - [x] Step 5: Audit dependency licenses & create `THIRD_PARTY_NOTICES.md`
-- [ ] Step 6: Verify zero runtime network calls & rewrite `README.md` with full Phase 2 structure
+- [x] Step 6: Verify zero runtime network calls & rewrite `README.md` with full Phase 2 structure
 - [ ] Step 7: Create `docs/MAC-DEBUG.md` and finalize documentation
 
 ## Phase 2 Findings & Notes
@@ -111,6 +111,8 @@ All packaging, CI/CD release automation, open-source documentation, supporting G
   - Kept MIT `LICENSE` (`Copyright (c) 2026 FaysArukattil`) and `package.json` `"license": "MIT"`.
   - Scanned all 468 package versions in `node_modules`: zero copyleft dependencies; runtime dependencies (`electron` MIT, `@mediapipe/tasks-vision` Apache-2.0, `@nut-tree-fork/*` Apache-2.0 / MIT) all allow MIT-licensed redistribution.
   - Created `THIRD_PARTY_NOTICES.md`.
+- **Stage 6 (`README.md` Restructure)**:
+  - Rewrote `README.md` with clickable TOC under badges, Demo placeholder, Windows/Mac Download badges, `⚡ Easiest install` one-line `curl`/`irm` installers, Open Source/MIT plain-English block, collapsible Windows/Mac Manual install instructions, complete gesture tables/priority/reels/tips from `renderer/gestures.mjs`, verified Privacy section, expanded FAQ linking `docs/MAC-DEBUG.md`, Buy Me a Chai button, Developer/Release links, and Acknowledgements.
 
 ## Phase 2 Next Steps
-1. Stage 6: Restructure `README.md` with TOC, one-line installers, plain-English MIT license, Privacy verification, expanded FAQ, and `docs/MAC-DEBUG.md` link.
+1. Stage 7: Create `docs/MAC-DEBUG.md`, run final verification (`npm test`, YAML check, script syntax check, placeholder check), commit Stage 7.
