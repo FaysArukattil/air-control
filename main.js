@@ -86,20 +86,24 @@ function requireNativePkg(pkg) {
 
 async function loadNut() {
   try {
-    nut = requireNativePkg('@nut-tree-fork/nut-js');
-    try { libnut = requireNativePkg('@nut-tree-fork/libnut/dist/import_libnut').libnut; } catch { libnut = null; }
+    nut = require('@nut-tree-fork/nut-js');
+    try { libnut = requireNativePkg('@nut-tree-fork/libnut/dist/import_libnut').libnut; } catch {
+      try { libnut = require('@nut-tree-fork/libnut/dist/import_libnut').libnut; } catch { libnut = null; }
+    }
     nut.mouse.config.autoDelayMs = 0;
     nut.keyboard.config.autoDelayMs = 0;
     screenSize = { w: await nut.screen.width(), h: await nut.screen.height() };
     return true;
   } catch (e) {
     console.error('nut.js failed to load:', e);
-    dialog.showMessageBox({
-      type: 'error',
-      title: 'Air Control — Input Driver Error',
-      message: 'Could not load native mouse/keyboard control.',
-      detail: `${e.message || e}\n\nTry reinstalling Air Control in /Applications and restarting the app.`,
-    });
+    if (process.env.AIR_CONTROL_SMOKE !== '1') {
+      dialog.showMessageBox({
+        type: 'error',
+        title: 'Air Control — Input Driver Error',
+        message: 'Could not load native mouse/keyboard control.',
+        detail: `${e.message || e}\n\nTry reinstalling Air Control in /Applications and restarting the app.`,
+      });
+    }
     return false;
   }
 }
@@ -275,9 +279,15 @@ async function releaseIfDown() {
 }
 
 // ---------- permissions ----------
+const isSmokeTest = process.env.AIR_CONTROL_SMOKE === '1';
+
 async function ensureCameraAccess() {
   if (process.platform !== 'darwin') return true;
   const status = systemPreferences.getMediaAccessStatus('camera');
+  if (isSmokeTest) {
+    console.log('[smoke] camera status:', status);
+    return status === 'granted';
+  }
   if (status === 'granted') return true;
   const granted = await systemPreferences.askForMediaAccess('camera');
   if (!granted) {
@@ -292,6 +302,11 @@ async function ensureCameraAccess() {
 
 function ensureAccessibilityAccess() {
   if (process.platform !== 'darwin') return true;
+  if (isSmokeTest) {
+    const trusted = systemPreferences.isTrustedAccessibilityClient(false);
+    console.log('[smoke] accessibility trusted:', trusted);
+    return trusted;
+  }
   const trusted = systemPreferences.isTrustedAccessibilityClient(true);
   if (!trusted) {
     dialog.showMessageBox({
@@ -338,6 +353,7 @@ async function createWindow() {
   });
   win.webContents.on('did-finish-load', async () => {
     const nutOk = await nutPromise;
+    if (isSmokeTest) console.log(`[smoke] loaded nutOk=${nutOk} screen=${screenSize.w}x${screenSize.h}`);
     if (win && !win.isDestroyed()) {
       win.webContents.send('init', { screen: screenSize, nutOk, platform: process.platform });
     }
@@ -358,6 +374,7 @@ ipcMain.on('pin', (_e, v) => win && win.setAlwaysOnTop(!!v, 'floating'));
 ipcMain.on('open-external', (_e, url) => { if (typeof url === 'string' && /^https:\/\//.test(url)) shell.openExternal(url); });
 
 app.commandLine.appendSwitch('log-level', '3');
+process.on('SIGTERM', () => { releaseIfDown(); app.exit(0); });
 app.whenReady().then(createWindow);
 app.on('before-quit', () => { releaseIfDown(); });
 app.on('window-all-closed', () => app.quit());

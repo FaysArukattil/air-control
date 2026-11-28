@@ -38,12 +38,15 @@
       "build/**",
       "renderer/**",
       "models/**",
-      "node_modules/@mediapipe/tasks-vision/**"
+      "node_modules/**"
     ],
     "asarUnpack": [
       "**/*.node",
       "**/*.dll",
-      "node_modules/@nut-tree-fork/**",
+      "node_modules/@nut-tree-fork/libnut/node_modules/**",
+      "node_modules/@nut-tree-fork/libnut-darwin/**",
+      "node_modules/@nut-tree-fork/libnut-win32/**",
+      "node_modules/@nut-tree-fork/node-mac-permissions/**",
       "models/**"
     ],
     "mac": {

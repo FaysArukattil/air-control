@@ -116,8 +116,12 @@ All packaging, CI/CD release automation, open-source documentation, supporting G
 - **Stage 7 (`docs/MAC-DEBUG.md` & Final Verification)**:
   - Created `docs/MAC-DEBUG.md` documenting root cause, inside-out Mach-O evidence, changes made, and user diagnostic commands.
   - Verified `npm test` (`all passed`), syntax checks (`main.js`, `scripts/adhoc-sign.js`, `install-mac.sh`), `.github/workflows/release.yml` YAML validity, and zero leftover `<GITHUB_USER>` / `<REPO>` / `<CHAI_URL>` placeholders.
+- **Stage 8 (CI Hang + `nutOk=true` Packaging Fix)**:
+  - Diagnosed 21-minute hang in `build-mac` smoke step (`askForMediaAccess` / modal `dialog.showMessageBox` blocking headless Electron exit on `SIGTERM`); added `AIR_CONTROL_SMOKE=1` headless mode + `SIGTERM` `app.exit(0)` in `main.js` and `TERM`→`KILL` timeout loop in `.github/workflows/release.yml`.
+  - Caught `Cannot find module 'jimp'` (`nutOk=false`) during local packaged smoke test: changed `package.json` `"files"` from `node_modules/@mediapipe/tasks-vision/**` to `node_modules/**`, narrowed `asarUnpack` to native `.node`/`.dll` packages + `models/**`, and loaded `@nut-tree-fork/nut-js` from `app.asar` so `jimp` resolves while `.node` bindings load from `app.asar.unpacked`.
+  - Verified `[smoke] loaded nutOk=true screen=1440x900` locally and enforced `grep -q "[smoke] loaded nutOk=true"` in CI.
 
 ## Phase 2 Next Steps
-1. Bump `"version"` to `"1.0.1"` in `package.json`, commit, push `main`, and tag `v1.0.1` to trigger GitHub Actions release build.
+1. Cancel the stuck `v1.0.1` GitHub Actions run, commit + push `main`, and move/re-push tag `v1.0.1`.
 2. Verify CI `build-mac` (`macos-15`) Mach-O/DMG/headless launch smoke test and `mac-smoke-log` artifact.
 3. On real Apple Silicon Mac and real Windows x64 PC, test both one-line installers (`install-mac.sh` / `install-windows.ps1`) and manual downloads (SmartScreen, Gatekeeper **Done → Open Anyway**, Camera + Accessibility prompts, live cursor/gesture control).

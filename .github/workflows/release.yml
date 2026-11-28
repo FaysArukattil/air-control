@@ -117,15 +117,20 @@ jobs:
           codesign --verify --deep --strict --verbose=2 "/Applications/Air Control.app"
 
           set +e
-          ELECTRON_ENABLE_LOGGING=1 "/Applications/Air Control.app/Contents/MacOS/Air Control" > mac-smoke.log 2>&1 &
+          AIR_CONTROL_SMOKE=1 ELECTRON_ENABLE_LOGGING=1 "/Applications/Air Control.app/Contents/MacOS/Air Control" > mac-smoke.log 2>&1 &
           APP_PID=$!
           sleep 10
           ALIVE=0
           if kill -0 "$APP_PID" 2>/dev/null; then
             ALIVE=1
-            kill "$APP_PID" 2>/dev/null || true
+            kill -TERM "$APP_PID" 2>/dev/null || true
+            for _ in 1 2 3 4 5; do
+              kill -0 "$APP_PID" 2>/dev/null || break
+              sleep 1
+            done
+            kill -KILL "$APP_PID" 2>/dev/null || true
           fi
-          wait "$APP_PID"
+          wait "$APP_PID" 2>/dev/null
           APP_RC=$?
           set -e
 
@@ -140,6 +145,7 @@ jobs:
             echo "Fatal runtime or signature error detected in mac-smoke.log"
             exit 1
           fi
+          grep -q "\[smoke\] loaded nutOk=true" mac-smoke.log || { echo "App did not finish loading nut.js cleanly in 10s"; exit 1; }
 
       - uses: actions/upload-artifact@v4
         if: always()
