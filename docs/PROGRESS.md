@@ -86,7 +86,7 @@ All packaging, CI/CD release automation, open-source documentation, supporting G
 - [x] Step 4: Create & syntax-check `install-mac.sh` and `install-windows.ps1`
 - [x] Step 5: Audit dependency licenses & create `THIRD_PARTY_NOTICES.md`
 - [x] Step 6: Verify zero runtime network calls & rewrite `README.md` with full Phase 2 structure
-- [ ] Step 7: Create `docs/MAC-DEBUG.md` and finalize documentation
+- [x] Step 7: Create `docs/MAC-DEBUG.md` and finalize documentation
 
 ## Phase 2 Findings & Notes
 - **Stage 1 (Signing & Arch Diagnosis)**:
@@ -113,6 +113,11 @@ All packaging, CI/CD release automation, open-source documentation, supporting G
   - Created `THIRD_PARTY_NOTICES.md`.
 - **Stage 6 (`README.md` Restructure)**:
   - Rewrote `README.md` with clickable TOC under badges, Demo placeholder, Windows/Mac Download badges, `⚡ Easiest install` one-line `curl`/`irm` installers, Open Source/MIT plain-English block, collapsible Windows/Mac Manual install instructions, complete gesture tables/priority/reels/tips from `renderer/gestures.mjs`, verified Privacy section, expanded FAQ linking `docs/MAC-DEBUG.md`, Buy Me a Chai button, Developer/Release links, and Acknowledgements.
+- **Stage 7 (`docs/MAC-DEBUG.md` & Final Verification)**:
+  - Created `docs/MAC-DEBUG.md` documenting root cause, inside-out Mach-O evidence, changes made, and user diagnostic commands.
+  - Verified `npm test` (`all passed`), syntax checks (`main.js`, `scripts/adhoc-sign.js`, `install-mac.sh`), `.github/workflows/release.yml` YAML validity, and zero leftover `<GITHUB_USER>` / `<REPO>` / `<CHAI_URL>` placeholders.
 
 ## Phase 2 Next Steps
-1. Stage 7: Create `docs/MAC-DEBUG.md`, run final verification (`npm test`, YAML check, script syntax check, placeholder check), commit Stage 7.
+1. Bump `"version"` to `"1.0.1"` in `package.json`, commit, push `main`, and tag `v1.0.1` to trigger GitHub Actions release build.
+2. Verify CI `build-mac` (`macos-15`) Mach-O/DMG/headless launch smoke test and `mac-smoke-log` artifact.
+3. On real Apple Silicon Mac and real Windows x64 PC, test both one-line installers (`install-mac.sh` / `install-windows.ps1`) and manual downloads (SmartScreen, Gatekeeper **Done → Open Anyway**, Camera + Accessibility prompts, live cursor/gesture control).
