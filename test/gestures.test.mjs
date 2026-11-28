@@ -451,7 +451,7 @@ const rot = (lm, deg) => { const a = deg * Math.PI / 180, c = Math.cos(a), s = M
     const r = run(); r.wait(300, hand(C)); r.wait(400, hand({ ...C, fist: true })); r.wait(1500, volHand(deg));
     ok(net(r.events, 'volume') > 0, `thumbs-up ${deg} deg from vertical raises volume`);
   }
-  for (const deg of [180, 165, -165, 155]) {
+  for (const deg of [180, 165, -165, 155, 140, -140, -130, 125, -125, 120, -120]) {
     const r = run(); r.wait(300, hand(C)); r.wait(400, hand({ ...C, fist: true })); r.wait(1500, volHand(deg));
     ok(net(r.events, 'volume') < 0, `thumbs-down ${deg} deg lowers volume`);
   }
@@ -569,7 +569,7 @@ const rot = (lm, deg) => { const a = deg * Math.PI / 180, c = Math.cos(a), s = M
     const lm = hand({ ...C, fist: true }); const a = deg * Math.PI / 180; lm[2] = { x: lm[2].x - 0.015, y: lm[2].y }; const b = lm[2];
     lm[3] = { x: b.x + Math.sin(a) * len, y: b.y - Math.cos(a) * len }; lm[4] = { x: b.x + Math.sin(a) * len * 2, y: b.y - Math.cos(a) * len * 2 }; return lm;
   };
-  for (const deg of [60, 70, 80, 90, -60, -70, -80, -90, 100, 110, 120, -100, -110, -120]) {
+  for (const deg of [60, 70, 80, 90, -60, -70, -80, -90, 100, 110, -100, -110]) {
     const r = run(); r.wait(300, hand(C)); r.wait(1500, sidewaysFist(deg, 0.045));
     const v = r.events.filter(e => e.type === 'knob').length;
     ok(v === 0, `fist + thumb slightly out ${deg} deg (sideways) never changes volume`);
@@ -580,7 +580,7 @@ const rot = (lm, deg) => { const a = deg * Math.PI / 180, c = Math.cos(a), s = M
     ok(r.events.filter(e => e.type === 'knob').length === 0, 'tiny flickering thumb stub never changes volume');
   }
   { // weird / diagonal / sideways thumbs never change volume, even held for seconds
-    for (const deg of [35, 45, 55, -35, -45, -55, 125, 135, 145, -125, -135, -145, 90, -90]) {
+    for (const deg of [35, 45, 55, -35, -45, -55, 90, -90, 100, -100, 108, -108]) {
       const r = run(); r.wait(300, hand(C)); r.wait(400, hand({ ...C, fist: true })); r.wait(2500, sidewaysFist(deg, 0.045));
       ok(r.events.filter(e => e.type === 'knob').length === 0, `thumb at ${deg} deg (not a proper thumbs up/down): no volume`);
     }

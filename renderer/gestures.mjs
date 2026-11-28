@@ -83,6 +83,9 @@ export const DEFAULTS = {
   thumbFistLen: 0.35,      // thumb long enough on screen (not a short noisy stub)
   thumbFistTilt: 0.86,     // sin of angle above/below horizontal to START (0.86 = within ~31 deg of vertical)
   thumbFistTiltStay: 0.68, // ... and to KEEP (within ~47 deg), so it holds while the hand wobbles
+  // Thumbs-DOWN is awkward to hold straight down, so it accepts a much wider angle than thumbs-up.
+  thumbFistDownTilt: 0.45,     // START: thumb more than ~27 deg below horizontal
+  thumbFistDownTiltStay: 0.30, // KEEP: more than ~17 deg below horizontal
   thumbFistHoldMs: 500,    // held steadily this long; any break before it starts cancels it
   volFistMs: 250,          // a fist must already be formed this long before a thumbs-up/down can start volume
   volDisarmMs: 400,        // opening the hand for this long resets that
@@ -313,7 +316,9 @@ export class GestureEngine {
     const thumbOutVolume = thumbExt > (keepVol ? o.thumbFistExtendStay : o.thumbFistExtend) &&
       thumbStraight > (keepVol ? o.thumbStraightStay : o.thumbFistStraight) &&
       tlenR > (keepVol ? o.thumbFistLen * 0.75 : o.thumbFistLen) &&
-      atilt > (keepVol ? o.thumbFistTiltStay : o.thumbFistTilt);
+      atilt > (tilt < 0
+        ? (keepVol ? o.thumbFistDownTiltStay : o.thumbFistDownTilt)
+        : (keepVol ? o.thumbFistTiltStay : o.thumbFistTilt));
     // Volume needs a formed fist first (held ~0.25 s), so a hand passing through poses can't trip it.
     const fistLoose = ratios.every((r) => r < o.fistExit);
     if (fistLoose && !this.pinched) {
