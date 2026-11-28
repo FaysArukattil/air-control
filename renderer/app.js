@@ -138,6 +138,10 @@ $('goto-gestures').onclick = () => setView('gestures');
 $('gallery-practice').onclick = () => { pracIdx = 0; resetSimState(); setView('practice'); };
 
 // ---------- onboarding ----------
+$('onboard-hero-btn')?.addEventListener('click', () => openSpotlight('move'));
+$('onboard-title')?.addEventListener('click', () => openSpotlight('move'));
+$('onboard-subtitle')?.addEventListener('click', () => openSpotlight('move'));
+
 $('onboard-start').onclick = () => {
   try { localStorage.setItem(ONBOARD_KEY, '1'); } catch { }
   pracIdx = 0;
@@ -153,6 +157,7 @@ let spotlightGestureId = 'move';
 function openSpotlight(id) {
   const g = GESTURE_BY_ID[id];
   if (!g) return;
+  preloadClip(g.id);
   spotlightGestureId = id;
   $('spot-badge').textContent = g.badge;
   $('spot-title').textContent = g.name;
@@ -196,6 +201,7 @@ function buildGestureGallery() {
 $('spot-close').onclick = () => $('spotlight-modal').classList.remove('open');
 $('spotlight-modal').onclick = (e) => { if (e.target === $('spotlight-modal')) $('spotlight-modal').classList.remove('open'); };
 $('spot-practice').onclick = () => {
+  try { localStorage.setItem(ONBOARD_KEY, '1'); } catch { }
   $('spotlight-modal').classList.remove('open');
   pracIdx = CHALLENGE_INDEX_BY_GESTURE[spotlightGestureId] ?? 0;
   resetSimState();
