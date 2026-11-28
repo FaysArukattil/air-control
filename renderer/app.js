@@ -632,41 +632,38 @@ function isCursorAt(el, pad = 12) {
 function renderMeterCard(target, val, up, dn) {
   const isVol = target === 'volume';
   const ratio = Math.max(0, Math.min(1, val / 100));
-  const orbScale = (0.85 + ratio * 0.25).toFixed(2);
-  const orbShadow = `0 0 ${(12 + ratio * 28).toFixed(0)}px rgba(250, 204, 21, ${(0.25 + ratio * 0.65).toFixed(2)})`;
-  const badgeGlow = isVol
-    ? `0 0 ${(8 + ratio * 16).toFixed(0)}px rgba(56, 189, 248, ${(0.12 + ratio * 0.32).toFixed(2)})`
-    : `0 0 ${(8 + ratio * 18).toFixed(0)}px rgba(250, 204, 21, ${(0.12 + ratio * 0.38).toFixed(2)})`;
+  const capsuleGlow = isVol
+    ? `0 12px 32px rgba(0, 0, 0, 0.45), 0 0 ${(12 + ratio * 26).toFixed(0)}px rgba(56, 189, 248, ${(0.10 + ratio * 0.34).toFixed(2)})`
+    : `0 12px 32px rgba(0, 0, 0, 0.45), 0 0 ${(14 + ratio * 34).toFixed(0)}px rgba(250, 204, 21, ${(0.12 + ratio * 0.48).toFixed(2)})`;
+  const sunTransform = `scale(${(0.86 + ratio * 0.24).toFixed(2)}) rotate(${(ratio * 45).toFixed(0)}deg)`;
   const iconHtml = isVol
-    ? `<svg class="meter-vol-svg" id="sim-vol-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor" fill-opacity="0.22"></polygon>
-        <path class="vol-wave" data-wave="1" d="M15.5 8.5a5 5 0 0 1 0 7" style="opacity:${val > 0 ? 1 : 0.15}"></path>
-        <path class="vol-wave" data-wave="2" d="M18.8 5.8a9 9 0 0 1 0 12.4" style="opacity:${val >= 45 ? 1 : 0.15}"></path>
+    ? `<svg class="cc-vol-svg" id="sim-vol-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor"></polygon>
+        <path class="vol-wave" data-wave="1" d="M15.2 8.8a4.6 4.6 0 0 1 0 6.4" style="opacity:${val > 0 ? 1 : 0.16}"></path>
+        <path class="vol-wave" data-wave="2" d="M18.4 6a8.6 8.6 0 0 1 0 12" style="opacity:${val >= 45 ? 1 : 0.16}"></path>
         <line data-mute="1" x1="21" y1="9" x2="15" y2="15" style="opacity:${val === 0 ? 1 : 0}"></line>
       </svg>`
-    : `<div class="sun-orb" id="sim-sun-orb" style="transform:scale(${orbScale});box-shadow:${orbShadow}">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
-          <circle cx="12" cy="12" r="4" fill="currentColor"></circle>
-          <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
-        </svg>
-      </div>`;
+    : `<svg class="cc-sun-svg" id="sim-sun-orb" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" style="transform:${sunTransform}" aria-hidden="true">
+        <circle cx="12" cy="12" r="4.2" fill="currentColor"></circle>
+        <path d="M12 2v2.2M12 19.8V22M4.93 4.93l1.55 1.55M17.52 17.52l1.55 1.55M2 12h2.2M19.8 12H22M6.48 17.52l-1.55 1.55M19.07 4.93l-1.55 1.55"></path>
+      </svg>`;
 
   return `
-    <div class="meter-box glass ${isVol ? 'meter-volume' : 'meter-brightness'}" id="${isVol ? 'sim-vol-box' : 'sim-bri-box'}">
-      <div class="meter-top">
-        <div class="meter-icon-badge" id="sim-meter-badge" style="box-shadow:${badgeGlow}">${iconHtml}</div>
-        <div class="meter-head">
-          <div class="meter-title-group">
-            <span class="meter-label">${isVol ? 'Volume' : 'Brightness'}</span>
-            <span class="meter-sub">${isVol ? 'Fist + thumb tilt' : 'Shaka + thumb tilt'}</span>
-          </div>
-          <span class="meter-val" id="sim-meter-val">${val}%</span>
-        </div>
+    <div class="cc-meter-pod glass ${isVol ? 'cc-volume' : 'cc-brightness'}" id="${isVol ? 'sim-vol-box' : 'sim-bri-box'}">
+      <div class="cc-capsule" id="sim-cc-capsule" style="box-shadow:${capsuleGlow}">
+        <div class="cc-capsule-fill" id="sim-meter-fill" style="height:${val}%"></div>
+        <div class="cc-capsule-icon ${val >= 22 ? 'is-dark' : ''}" id="sim-meter-icon">${iconHtml}</div>
       </div>
-      <div class="meter-track"><div class="meter-fill" id="sim-meter-fill" style="width:${val}%"></div></div>
-      <div class="check-chips">
-        <span class="check-chip ${up ? 'done' : ''}" id="chip-knob-up">Tilt Up ${up ? '✓' : ''}</span>
-        <span class="check-chip ${dn ? 'done' : ''}" id="chip-knob-dn">Tilt Down ${dn ? '✓' : ''}</span>
+      <div class="cc-info">
+        <div class="cc-head">
+          <span class="cc-label">${isVol ? 'Volume' : 'Brightness'}</span>
+          <span class="cc-sub">${isVol ? 'Fist + thumb tilt' : 'Shaka + thumb tilt'}</span>
+        </div>
+        <div class="cc-val" id="sim-meter-val">${val}%</div>
+        <div class="cc-chips">
+          <span class="check-chip ${up ? 'done' : ''}" id="chip-knob-up">↑ Tilt Up ${up ? '✓' : ''}</span>
+          <span class="check-chip ${dn ? 'done' : ''}" id="chip-knob-dn">↓ Tilt Down ${dn ? '✓' : ''}</span>
+        </div>
       </div>
     </div>
   `;
@@ -678,13 +675,14 @@ function updateKnobMeterDOM(target) {
   const ratio = Math.max(0, Math.min(1, val / 100));
   const up = isVol ? simState.volUp : simState.briUp;
   const dn = isVol ? simState.volDn : simState.briDn;
-  const valEl = $('sim-meter-val'), fillEl = $('sim-meter-fill'), badgeEl = $('sim-meter-badge');
+  const valEl = $('sim-meter-val'), fillEl = $('sim-meter-fill'), capEl = $('sim-cc-capsule'), iconEl = $('sim-meter-icon');
   if (valEl) valEl.textContent = val + '%';
-  if (fillEl) fillEl.style.width = val + '%';
-  if (badgeEl) {
-    badgeEl.style.boxShadow = isVol
-      ? `0 0 ${(8 + ratio * 16).toFixed(0)}px rgba(56, 189, 248, ${(0.12 + ratio * 0.32).toFixed(2)})`
-      : `0 0 ${(8 + ratio * 18).toFixed(0)}px rgba(250, 204, 21, ${(0.12 + ratio * 0.38).toFixed(2)})`;
+  if (fillEl) fillEl.style.height = val + '%';
+  if (iconEl) iconEl.classList.toggle('is-dark', val >= 22);
+  if (capEl) {
+    capEl.style.boxShadow = isVol
+      ? `0 12px 32px rgba(0, 0, 0, 0.45), 0 0 ${(12 + ratio * 26).toFixed(0)}px rgba(56, 189, 248, ${(0.10 + ratio * 0.34).toFixed(2)})`
+      : `0 12px 32px rgba(0, 0, 0, 0.45), 0 0 ${(14 + ratio * 34).toFixed(0)}px rgba(250, 204, 21, ${(0.12 + ratio * 0.48).toFixed(2)})`;
   }
   if (isVol) {
     const svg = $('sim-vol-svg');
@@ -692,20 +690,19 @@ function updateKnobMeterDOM(target) {
       const w1 = svg.querySelector('[data-wave="1"]');
       const w2 = svg.querySelector('[data-wave="2"]');
       const mute = svg.querySelector('[data-mute="1"]');
-      if (w1) w1.style.opacity = val > 0 ? '1' : '0.15';
-      if (w2) w2.style.opacity = val >= 45 ? '1' : '0.15';
+      if (w1) w1.style.opacity = val > 0 ? '1' : '0.16';
+      if (w2) w2.style.opacity = val >= 45 ? '1' : '0.16';
       if (mute) mute.style.opacity = val === 0 ? '1' : '0';
     }
   } else {
     const orb = $('sim-sun-orb');
     if (orb) {
-      orb.style.transform = `scale(${(0.85 + ratio * 0.25).toFixed(2)})`;
-      orb.style.boxShadow = `0 0 ${(12 + ratio * 28).toFixed(0)}px rgba(250, 204, 21, ${(0.25 + ratio * 0.65).toFixed(2)})`;
+      orb.style.transform = `scale(${(0.86 + ratio * 0.24).toFixed(2)}) rotate(${(ratio * 45).toFixed(0)}deg)`;
     }
   }
   const cUp = $('chip-knob-up'), cDn = $('chip-knob-dn');
-  if (cUp) { cUp.classList.toggle('done', up); cUp.textContent = 'Tilt Up' + (up ? ' ✓' : ''); }
-  if (cDn) { cDn.classList.toggle('done', dn); cDn.textContent = 'Tilt Down' + (dn ? ' ✓' : ''); }
+  if (cUp) { cUp.classList.toggle('done', up); cUp.textContent = '↑ Tilt Up' + (up ? ' ✓' : ''); }
+  if (cDn) { cDn.classList.toggle('done', dn); cDn.textContent = '↓ Tilt Down' + (dn ? ' ✓' : ''); }
   const idx = isVol ? 4 : 5;
   if (!pracDone[idx]) {
     if (up && !dn) setFeedback(isVol ? 'Great! Now tilt thumb down to lower.' : 'Great! Now tilt thumb down to dim.');

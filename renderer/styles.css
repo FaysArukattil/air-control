@@ -1422,127 +1422,128 @@ input:focus-visible,
   font-weight: 600;
 }
 
-/* ---------- Volume & Brightness Glass Meter Cards ---------- */
-.meter-box {
-  width: 316px;
-  max-width: 100%;
-  padding: 18px 20px;
-  border-radius: var(--radius-md);
+/* ---------- iOS Control Center Volume & Brightness Simulator ---------- */
+.cc-meter-pod {
   display: flex;
-  flex-direction: column;
-  gap: 14px;
-  overflow: hidden;
+  align-items: center;
+  gap: 20px;
+  padding: 16px 20px;
+  border-radius: var(--radius-lg);
+  width: min(328px, 92%);
 }
 
-.meter-box.meter-volume {
+.cc-meter-pod.cc-volume {
   background-color: rgba(10, 132, 255, 0.08);
-  border-color: rgba(56, 189, 248, 0.26);
+  border-color: rgba(56, 189, 248, 0.24);
 }
 
-.meter-box.meter-brightness {
+.cc-meter-pod.cc-brightness {
   background-color: rgba(245, 158, 11, 0.08);
   border-color: rgba(250, 204, 21, 0.26);
 }
 
-.meter-top {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-}
-
-.meter-icon-badge {
+.cc-capsule {
   position: relative;
-  width: 48px;
-  height: 48px;
-  border-radius: var(--radius-sm);
-  display: grid;
-  place-items: center;
+  width: 72px;
+  height: clamp(138px, 22vh, 174px);
+  border-radius: 24px;
+  overflow: hidden;
   flex: none;
-  background: rgba(10, 132, 255, 0.16);
-  border: 1px solid rgba(56, 189, 248, 0.34);
-  color: #7dd3fc;
+  background: rgba(255, 255, 255, 0.09);
+  border: 1px solid rgba(255, 255, 255, 0.20);
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.45);
+  transition: box-shadow 0.14s ease;
 }
 
-.meter-brightness .meter-icon-badge {
-  background: rgba(245, 158, 11, 0.16);
-  border-color: rgba(250, 204, 21, 0.36);
-  color: #fde047;
+.cc-capsule-fill {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.98) 0%, rgba(224, 242, 254, 0.92) 100%);
+  box-shadow: inset 0 1px 0 #ffffff;
+  transition: height 0.09s ease-out;
 }
 
-.sun-orb {
-  width: 30px;
-  height: 30px;
-  border-radius: 50%;
+.cc-brightness .cc-capsule-fill {
+  background: linear-gradient(180deg, rgba(255, 253, 238, 0.98) 0%, rgba(253, 224, 71, 0.92) 100%);
+}
+
+.cc-capsule-icon {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  width: 28px;
+  height: 28px;
   display: grid;
   place-items: center;
-  background: radial-gradient(circle, #fef08a 25%, #f59e0b 100%);
-  color: #78350f;
-  box-shadow: 0 0 20px rgba(250, 204, 21, 0.55);
-  transition: transform 0.1s ease, box-shadow 0.1s ease;
+  color: rgba(255, 255, 255, 0.92);
+  pointer-events: none;
+  transition: color 0.16s ease;
+  z-index: 2;
 }
 
-.meter-vol-svg {
+.cc-capsule-icon.is-dark {
+  color: #11141e;
+}
+
+.cc-vol-svg,
+.cc-sun-svg {
   width: 26px;
   height: 26px;
   display: block;
 }
 
-.meter-vol-svg .vol-wave {
+.cc-vol-svg .vol-wave {
   transition: opacity 0.1s ease;
 }
 
-.meter-head {
+.cc-sun-svg {
+  transition: transform 0.12s ease;
+}
+
+.cc-info {
   flex: 1;
   min-width: 0;
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
+  flex-direction: column;
+  align-items: flex-start;
   gap: 8px;
 }
 
-.meter-title-group {
+.cc-head {
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
 
-.meter-label {
-  font-size: 14.5px;
-  font-weight: 600;
+.cc-label {
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
   color: var(--text);
-  letter-spacing: -0.01em;
 }
 
-.meter-sub {
-  font-size: 11.5px;
+.cc-sub {
+  font-size: 12px;
   color: var(--text-sec);
 }
 
-.meter-val {
-  font-size: 22px;
+.cc-val {
+  font-size: 34px;
   font-weight: 700;
-  letter-spacing: -0.02em;
+  line-height: 1;
+  letter-spacing: -0.03em;
   font-variant-numeric: tabular-nums;
   color: var(--text);
 }
 
-.meter-track {
-  height: 11px;
-  border-radius: 99px;
-  background: rgba(255, 255, 255, 0.1);
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.4);
-  overflow: hidden;
-}
-
-.meter-fill {
-  height: 100%;
-  border-radius: 99px;
-  background: linear-gradient(90deg, #0a84ff, #38bdf8);
-  transition: width 0.08s ease-out;
-}
-
-.meter-brightness .meter-fill {
-  background: linear-gradient(90deg, #f59e0b, #fde047);
+.cc-chips {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 2px;
 }
 
 .check-chips {
@@ -1554,12 +1555,12 @@ input:focus-visible,
 
 .check-chip {
   font-size: 11.5px;
-  font-weight: 500;
-  padding: 5px 12px;
+  font-weight: 600;
+  padding: 5px 11px;
   border-radius: 99px;
   border: 1px solid rgba(255, 255, 255, 0.14);
   color: var(--text-sec);
-  background: rgba(255, 255, 255, 0.05);
+  background: rgba(255, 255, 255, 0.06);
 }
 
 .check-chip.done {
