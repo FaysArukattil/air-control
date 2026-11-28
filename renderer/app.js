@@ -43,6 +43,7 @@ function applySettings() {
   }
   bridge.setPinned(SETTINGS.pin);
   bridge.setReelMode('keys');
+  window.glassSyncSlider?.();
   try { localStorage.setItem(KEY, JSON.stringify(SETTINGS)); } catch { }
 }
 
@@ -97,7 +98,10 @@ function syncVirtualCursor() {
   const show = activeView === 'practice' && handCursorActive;
   const vc = $('v-cursor');
   vc.classList.toggle('visible', show);
-  if (!show) vc.classList.remove('paused');
+  if (!show) {
+    vc.classList.remove('paused');
+    window.glassPointer?.(-9999, -9999, false);
+  }
   $('view-practice').classList.toggle('hand-active', show);
 }
 
@@ -158,12 +162,23 @@ function openSpotlight(id) {
   $('spotlight-modal').classList.add('open');
 }
 
+const GALLERY_ACCENT = {
+  move: 'rgba(48, 209, 88, 0.36)',
+  clutch: 'rgba(255, 214, 10, 0.34)',
+  click: 'rgba(10, 132, 255, 0.42)',
+  rclick: 'rgba(56, 189, 248, 0.38)',
+  volume: 'rgba(94, 92, 230, 0.42)',
+  brightness: 'rgba(245, 158, 11, 0.40)',
+  reels: 'rgba(255, 55, 95, 0.38)',
+};
+
 function buildGestureGallery() {
   const gallery = $('gallery-grid');
   gallery.innerHTML = '';
   for (const g of GESTURES) {
     const gc = document.createElement('div');
-    gc.className = 'gallery-card';
+    gc.className = 'gallery-card glass glass-interactive magnify';
+    gc.style.setProperty('--card-accent', GALLERY_ACCENT[g.id] || 'rgba(10, 132, 255, 0.36)');
     gc.innerHTML = `
       <div class="gallery-stage"><canvas data-hand-gesture="${g.id}"></canvas></div>
       <div class="gallery-top">
@@ -175,6 +190,7 @@ function buildGestureGallery() {
     gc.onclick = () => openSpotlight(g.id);
     gallery.appendChild(gc);
   }
+  window.glassRefresh?.();
 }
 
 $('spot-close').onclick = () => $('spotlight-modal').classList.remove('open');
@@ -312,11 +328,12 @@ function renderStepDots() {
   wrap.innerHTML = '';
   CHALLENGES.forEach((c, i) => {
     const dot = document.createElement('button');
-    dot.className = 'step-dot' + (i === pracIdx ? ' active' : pracDone[i] ? ' done' : '');
+    dot.className = 'step-dot magnify' + (i === pracIdx ? ' active' : pracDone[i] ? ' done' : '');
     dot.title = c.title;
     dot.onclick = () => { clearAutoAdvance(); pracIdx = i; renderChallenge(); };
     wrap.appendChild(dot);
   });
+  window.glassRefresh?.();
 }
 
 function spawnTargetBurst(btnEl) {
@@ -359,9 +376,9 @@ function renderChallenge() {
     simState.targets.forEach((t, i) => {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'sim-touch-btn' + (t.hit ? ' popped' : '');
+      btn.className = 'sim-touch-btn glass glass-interactive magnify' + (t.hit ? ' popped' : '');
       btn.dataset.targetIdx = String(i);
-      btn.textContent = t.label;
+      btn.innerHTML = `<span class="sim-touch-dot" aria-hidden="true"></span><span>${t.label}</span>`;
       btn.style.left = t.x + '%';
       btn.style.top = t.y + '%';
       stage.appendChild(btn);
@@ -374,7 +391,7 @@ function renderChallenge() {
     $('v-cursor').classList.toggle('paused', paused);
     stage.innerHTML = `
       <div class="pause-stage" id="pause-stage">
-        <div class="pause-pill ${paused ? 'is-paused' : ''}" id="pause-pill">
+        <div class="pause-pill glass ${paused ? 'is-paused' : ''}" id="pause-pill">
           <span class="pause-dot"></span>
           <span id="pause-state-text">${paused ? 'Paused — Move Hand Freely' : 'Cursor Active'}</span>
         </div>
@@ -389,7 +406,7 @@ function renderChallenge() {
     else if (!pracDone[1]) setFeedback('Move the cursor, close into a fist to pause it, then open your palm.');
   } else if (ch.id === 'click') {
     stage.innerHTML = `
-      <button type="button" class="sim-tap-btn ${pracDone[2] ? 'hit' : ''}" id="sim-tap-btn">
+      <button type="button" class="sim-tap-btn glass glass-interactive magnify ${pracDone[2] ? 'hit' : ''}" id="sim-tap-btn">
         ${pracDone[2] ? 'Button Tapped ✓' : 'Pinch Thumb + Index Here'}
       </button>
     `;
@@ -398,10 +415,10 @@ function renderChallenge() {
     else if (!pracDone[2]) setFeedback('Aim over the pill button and pinch thumb + index.');
   } else if (ch.id === 'rclick') {
     stage.innerHTML = `
-      <div class="sim-rclick-zone" id="sim-rclick-zone">
+      <div class="sim-rclick-zone glass glass-interactive magnify" id="sim-rclick-zone">
         <div style="font-weight:600;margin-bottom:4px;">Options Card</div>
         <div style="font-size:12px;color:var(--text-sec);">Pinch Thumb + Pinky here</div>
-        <div class="sim-ctx-menu ${simState.menuOpen ? 'open' : ''}" id="sim-ctx-menu">
+        <div class="sim-ctx-menu glass-strong ${simState.menuOpen ? 'open' : ''}" id="sim-ctx-menu">
           <div class="sim-ctx-item selected">More Options</div>
           <div class="sim-ctx-item">Share</div>
           <div class="sim-ctx-item">Duplicate</div>
@@ -583,7 +600,7 @@ function renderMeterCard(target, val, up, dn) {
       </div>`;
 
   return `
-    <div class="meter-box ${isVol ? 'meter-volume' : 'meter-brightness'}" id="${isVol ? 'sim-vol-box' : 'sim-bri-box'}">
+    <div class="meter-box glass ${isVol ? 'meter-volume' : 'meter-brightness'}" id="${isVol ? 'sim-vol-box' : 'sim-bri-box'}">
       <div class="meter-top">
         <div class="meter-icon-badge" id="sim-meter-badge" style="box-shadow:${badgeGlow}">${iconHtml}</div>
         <div class="meter-head">
@@ -689,6 +706,7 @@ function updatePracticeHovers() {
     const pad = el.classList.contains('prac-nav-btn') || el === $('prac-skip-btn') ? 16 : 12;
     const h = isCursorAt(el, pad);
     el.classList.toggle('sim-hover', h);
+    el.classList.toggle('is-hovered', h);
     if (h) anyHover = true;
   }
   $('v-cursor').classList.toggle('hovering', anyHover);
@@ -701,6 +719,7 @@ function syncCursorFromEngine() {
   const vc = $('v-cursor');
   vc.style.left = simState.vx.toFixed(1) + 'px';
   vc.style.top = simState.vy.toFixed(1) + 'px';
+  window.glassPointer?.(simState.vx, simState.vy, true);
   if (!handCursorActive) {
     handCursorActive = true;
     syncVirtualCursor();
@@ -720,11 +739,13 @@ function handlePracticeEvent(ev) {
     simState.vy = (ev.y / Math.max(1, screenSize.h)) * window.innerHeight;
     vc.style.left = simState.vx.toFixed(1) + 'px';
     vc.style.top = simState.vy.toFixed(1) + 'px';
+    window.glassPointer?.(simState.vx, simState.vy, true);
     updatePracticeHovers();
     checkTouchTargets(true);
   } else if (ev.type === 'down') {
     if (!handCursorActive && engine && engine.cursor) syncCursorFromEngine();
     vc.classList.add('down');
+    window.glassRipple?.();
     updatePracticeHovers();
     const clickables = [
       $('sim-tap-btn'),
@@ -733,10 +754,12 @@ function handlePracticeEvent(ev) {
       $('prac-prev'),
       ...document.querySelectorAll('.step-dot'),
     ].filter(Boolean);
-    if (pressedPracticeEl) pressedPracticeEl.classList.remove('sim-pressed');
+    if (pressedPracticeEl) {
+      pressedPracticeEl.classList.remove('sim-pressed', 'is-pressed');
+    }
     pressedPracticeEl = clickables.find((el) => isCursorAt(el, el.classList.contains('prac-nav-btn') ? 18 : 14)) || null;
     if (pressedPracticeEl) {
-      pressedPracticeEl.classList.add('sim-pressed');
+      pressedPracticeEl.classList.add('sim-pressed', 'is-pressed');
     } else if (ch.id === 'click' && !pracDone[2]) {
       setFeedback('Pinch detected — move the cursor onto the button first!');
     }
@@ -745,12 +768,13 @@ function handlePracticeEvent(ev) {
     const target = pressedPracticeEl;
     pressedPracticeEl = null;
     if (target) {
-      target.classList.remove('sim-pressed');
+      target.classList.remove('sim-pressed', 'is-pressed');
       if (isCursorAt(target, 34)) target.click();
     }
   } else if (ev.type === 'rclick') {
     if (!handCursorActive && engine && engine.cursor) syncCursorFromEngine();
     vc.classList.add('rclick');
+    window.glassRipple?.();
     setTimeout(() => vc.classList.remove('rclick'), 220);
     if (ch.id === 'rclick' && isCursorAt($('sim-rclick-zone'), 16)) {
       simState.menuOpen = true;
@@ -789,6 +813,7 @@ window.addEventListener('mousemove', (e) => {
   }
   simState.vx = e.clientX;
   simState.vy = e.clientY;
+  window.glassPointer?.(e.clientX, e.clientY, false);
   updatePracticeHovers();
   checkTouchTargets(performance.now() >= moveReadyAt);
 });
@@ -874,10 +899,9 @@ async function start() {
   try { onboarded = !!localStorage.getItem(ONBOARD_KEY); } catch { }
   setView(onboarded ? 'live' : 'onboarding');
 
-  // Pre-decode Move animation frames cleanly after onboarding reveal finishes so Demo 1 starts at locked 60fps
+  // Start Move animation immediately on onboarding without artificial startup delay
   if (!onboarded) {
-    await new Promise((r) => setTimeout(r, 750));
-    await preloadClip('move');
+    preloadClip('move');
     startHandAnimationLoop();
   } else {
     startHandAnimationLoop();
@@ -984,6 +1008,7 @@ function draw(lm, info) {
     drawLandmarksOn(canvas, ctx, lm, color, info, false);
     $('mode').textContent = label;
     $('mode-dot').style.background = color;
+    $('hud')?.style.setProperty('--mode-color', color);
   }
 }
 
