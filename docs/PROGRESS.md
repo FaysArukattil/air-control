@@ -24,7 +24,7 @@ Package **Air Control** for one-click unsigned distribution via GitHub Actions:
 
 ### Section 3: `README.md`
 - [x] Audit codebase for runtime network requests (confirmed local-only at runtime; GCS download only in `scripts/fetch-model.mjs` during install)
-- [ ] Rewrite `README.md` following the 12-part structure
+- [x] Rewrite `README.md` following the 12-part structure (`README.md`)
 
 ### Section 4: Supporting files
 - [x] Create `LICENSE` (MIT, Copyright 2026 `<GITHUB_USER>`)
@@ -58,6 +58,7 @@ Package **Air Control** for one-click unsigned distribution via GitHub Actions:
 - `main.js` (updated `resolveStaticAsset` for `app.asar.unpacked` and packaged dock icon guard)
 - `.github/workflows/release.yml` (created)
 - `LICENSE`, `CONTRIBUTING.md`, `.github/ISSUE_TEMPLATE/bug_report.md`, `.github/ISSUE_TEMPLATE/feature_request.md`, `.github/FUNDING.yml`, `docs/RELEASING.md` (created)
+- `README.md` (rewritten)
 
 ## 7. Blocked / needs user
 - Replace `<GITHUB_USER>`, `<REPO>`, and `<CHAI_URL>` placeholders before tagging `v1.0.0`.
@@ -65,9 +66,8 @@ Package **Air Control** for one-click unsigned distribution via GitHub Actions:
 - Make the GitHub repository public and test final `.exe` and `.dmg` installers on real Windows x64 and Apple Silicon hardware.
 
 ## 8. Next steps
-1. Complete Stage (d): rewrite `README.md` with verified claims and all 12 sections, update `docs/PROGRESS.md`, and commit.
-2. Complete Stage (e): add unobtrusive `☕ Buy me a chai` link in Settings opening `<CHAI_URL>` via `shell.openExternal`, update `docs/PROGRESS.md`, and commit.
-3. Complete Stage (f): run final `npm test`, YAML validation, and local `--dir` build checks, update `docs/PROGRESS.md`, and commit.
+1. Complete Stage (e): add unobtrusive `☕ Buy me a chai` link in Settings opening `<CHAI_URL>` via `shell.openExternal`, update `docs/PROGRESS.md`, and commit.
+2. Complete Stage (f): run final `npm test`, YAML validation, and local `--dir` build checks, update `docs/PROGRESS.md`, and commit.
 
 ## 9. Last updated
-- 2026-11-28 20:55 IST — Stage (c) complete (MIT license, contributing guide, issue templates, funding, releasing docs).
+- 2026-11-28 20:56 IST — Stage (d) complete (`README.md` rewritten with verified claims and all 12 sections).
