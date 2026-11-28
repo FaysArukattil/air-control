@@ -133,8 +133,8 @@ All packaging, CI/CD release automation, open-source documentation, supporting G
 ## Phase 3 Checklist
 - [x] Stage 0: Baseline startup timing (`AIR_PERF=1`) and disk/app/DMG sizes (`docs/PERFORMANCE.md` Before table)
 - [x] Stage 1: Startup delay / lag fixes (`handAnim.js` lazy preload, `app.js` early model/delegate cache + warmup + loading UI, `main.js` startup/throttling, per-frame smoothness & budget)
-- [ ] Stage 2: Installer and app size reduction (compression/locales/files pruning, MediaPipe WASM trimming, nut.js/libnut investigation, dependency & asset optimization, rebuild + verify)
-- [ ] Stage 3: Final `docs/PERFORMANCE.md` report, `README.md` Performance section, and final verification
+- [x] Stage 2: Installer and app size reduction (compression/locales/files pruning, MediaPipe WASM trimming, nut.js/libnut investigation, dependency & asset optimization, rebuild + verify)
+- [x] Stage 3: Final `docs/PERFORMANCE.md` report, `README.md` Performance section, and final verification
 
 ## Phase 3 Findings (Stage 1)
 - **Stage 1.1 (`renderer/handAnim.js`)**: Replaced 12x eager frame decoding with frame-0-first lazy loading + `requestIdleCallback` queue (`maxConc = 2–3`) triggered after `firstResultReady`; paused animation rAF when `document.hidden` or zero visible `[data-hand-gesture]` canvases exist (zero rAF churn in Live view).
@@ -147,6 +147,13 @@ All packaging, CI/CD release automation, open-source documentation, supporting G
   - Pruned dev/map/dts/doc files, unused `@mediapipe/tasks-vision` WASMs (`vision_wasm_module_internal.*`, `vision_wasm_nosimd_internal.*`, keeping SIMD `vision_wasm_internal.{js,wasm}`), and `libnut-linux`.
   - Replaced `@nut-tree-fork/nut-js` with direct `@nut-tree-fork/libnut` (`main.js`), removing **108** transitive packages (`jimp`, `gifwrap`, `@jimp/*`, `pixelmatch`, `pngjs`, `clipboardy`, etc.); `node_modules` dropped `606 MB → 575 MB`.
   - Measured `dist/mac-arm64/Air Control.app` `298 MB → 263 MB` (`app.asar` `55 MB → 20 MB`), `dist/Air-Control-mac-arm64.dmg` `129.2 MB → 108.9 MB` (`103.8 MiB`, **-20.3 MB**), `nut/libnut loaded` `+573 ms → +76 ms`, and verified `[smoke] loaded nutOk=true`.
+- **Stage 2.5–2.7 & Stage 3 (Assets, `.lproj` Locales, Final Report)**:
+  - Downsampled `renderer/assets/frames/` 60 fps → 30 fps (`1,164 → 582` WebPs, `handAnim.js` WebGL2 interpolates at 60Hz+; scaled `CURSOR_TRACK` via `framePos: u * 180`) + `cwebp -q 68` (`5.6 MB → 2.3 MB`) and resized `renderer/assets/icon.png` (`504×504 → 160×160`, `306 KB → 36 KB`).
+  - Added non-`en` `.lproj` stripping inside `Electron Framework.framework` in `scripts/trim-locales.js` (removed 54 directories, `-40 MB` `.app`).
+  - Final local build: `Air Control.app` `298 MB → 220 MB`, `app.asar` `55 MB → 17 MB`, `Air-Control-mac-arm64.dmg` `129.2 MB → 96.5 MB` (`92.0 MiB`, **-25.3%**); verified inside-out Mach-O signing + `FINAL_PACKAGED_SMOKE_OK` + live `14.54 ms` steady-state detection + `npm test` (`all passed`).
+  - Wrote full report in `docs/PERFORMANCE.md` and added concise `Performance` section in `README.md`.
 
 ## Phase 3 Next Steps
-1. Stage 2.5–2.7: Optimize `renderer/assets/frames/` (downsample 60fps→30fps since WebGL2 dual-texture interpolates at 60Hz+ + `cwebp -q 68`) and `renderer/assets/icon.png`, rebuild `.app` & `.dmg`, verify `adhoc-sign` + smoke test + sizes.
+1. Bump `"version"` to `"1.0.2"` in `package.json`, commit, push `main`, and tag `v1.0.2`.
+2. Verify CI `build-windows` (`Air-Control-Setup.exe` size), `build-mac` (`Air-Control-mac-arm64.dmg` + `mac-smoke-log`), and `release` jobs on GitHub Actions.
+3. Test on real Apple Silicon Mac and real Windows x64 PC (cold start time, first-click delay, minimizing window while tracking, and GitHub Releases installer sizes).

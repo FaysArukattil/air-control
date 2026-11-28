@@ -184,7 +184,19 @@ If you downloaded the `.exe` or `.dmg` directly from the buttons above:
 
 - **Electron** hosts the desktop window and a local `127.0.0.1` loopback server for renderer assets and WASM files.
 - **MediaPipe Hand Landmarker** runs 100% on-device in the renderer (`GPU` with automatic `CPU` fallback) to track 21 3D hand landmarks per frame.
-- **`@nut-tree-fork/nut-js`** translates pure JS gesture events from [`renderer/gestures.mjs`](renderer/gestures.mjs) into real OS mouse and keyboard input on Windows and macOS.
+- **`@nut-tree-fork/libnut`** translates pure JS gesture events from [`renderer/gestures.mjs`](renderer/gestures.mjs) into real OS mouse and keyboard input on Windows and macOS.
+
+---
+
+## Performance
+
+Measured locally on Apple Silicon (`macOS`, `640×480` webcam, GPU delegate):
+
+- **Fast startup:** app window appears in `~0.4 s`, MediaPipe loads and warms up while the camera opens (`~0.9–1.2 s`), and first-frame detection finishes in `~21 ms`.
+- **Smooth tracking:** steady-state tracking runs at `~14.5 ms` per frame (`~0.1 ms` JS/overlay overhead) and automatically falls back to `CPU` if a system lacks WebGL/GPU support.
+- **Lightweight footprint:** ~92 MiB macOS `.dmg` download (originals compressed with lazy-loaded animations and bundled on-device model).
+
+For best responsiveness: sit **40–70 cm** from the webcam with soft front lighting, close heavy GPU apps if tracking stutters, and disable Sound/Brightness gestures in Settings if you don't use them. See [docs/PERFORMANCE.md](docs/PERFORMANCE.md) for the full benchmark breakdown.
 
 ---
 
@@ -257,4 +269,4 @@ Contributions are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) for setup inst
 
 - [Google MediaPipe](https://developers.google.com/mediapipe) — Hand Landmarker on-device ML model
 - [Electron](https://www.electronjs.org/) — Cross-platform desktop runtime
-- [nut.js](https://nutjs.dev/) (`@nut-tree-fork/nut-js`) — Native mouse and keyboard automation
+- [nut.js / libnut](https://nutjs.dev/) (`@nut-tree-fork/libnut`) — Native mouse and keyboard automation
