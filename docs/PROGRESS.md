@@ -82,7 +82,7 @@ All packaging, CI/CD release automation, open-source documentation, supporting G
 ## Phase 2 Checklist
 - [x] Step 1: Diagnose nested Mach-O signing/arch & fix inside-out ad-hoc signing (`scripts/adhoc-sign.js`)
 - [x] Step 2: Audit & harden `main.js` native load error handling, macOS permissions flow, and Info.plist / launch diagnostics
-- [ ] Step 3: Add CI Mach-O, DMG mount, quarantine clear, and headless launch verification in `.github/workflows/release.yml`
+- [x] Step 3: Add CI Mach-O, DMG mount, quarantine clear, and headless launch verification in `.github/workflows/release.yml`
 - [ ] Step 4: Create & syntax-check `install-mac.sh` and `install-windows.ps1`
 - [ ] Step 5: Audit dependency licenses & create `THIRD_PARTY_NOTICES.md`
 - [ ] Step 6: Verify zero runtime network calls & rewrite `README.md` with full Phase 2 structure
@@ -101,6 +101,8 @@ All packaging, CI/CD release automation, open-source documentation, supporting G
   - Updated `main.js` (`requireNativePkg` + `loadNut`) to resolve `@nut-tree-fork/nut-js` and `@nut-tree-fork/libnut` from `process.resourcesPath/app.asar.unpacked` when packaged and display a clear `dialog.showMessageBox` error dialog if native loading fails.
   - Split `ensurePermissions()` into `ensureCameraAccess()` (awaited before loading the renderer / camera) and `ensureAccessibilityAccess()` (shown on `ready-to-show` with clear System Settings + remove/re-add guidance if untrusted).
   - Verified `node -c main.js`, `npm test`, `electron-builder --mac --arm64 --dir`, and 5s packaged binary launch (`STAGE2_LAUNCH_OK`).
+- **Stage 3 (CI Verification)**:
+  - Updated `.github/workflows/release.yml` `build-mac` (`macos-15`) to run `node scripts/adhoc-sign.js --verify`, confirm every Mach-O is `arm64` + strictly signed, mount the produced DMG and verify `Air Control.app` + `Applications` symlink, copy to `/Applications`, simulate browser quarantine (`xattr -w com.apple.quarantine ...`) + clear (`xattr -cr`), launch headless 10s checking for `dlopen`/missing module/signature/crash errors, upload `mac-smoke-log`, and updated release notes with one-line installers.
 
 ## Phase 2 Next Steps
-1. Stage 3: Add CI Mach-O/arch/signature checks, DMG mount + quarantine + `xattr -cr` + 10s headless smoke launch + log artifact upload to `.github/workflows/release.yml` (`build-mac` on `macos-15`).
+1. Stage 4: Create `install-mac.sh` and `install-windows.ps1` (checking exact NSIS per-user install path), validate syntax (`bash -n`, `shellcheck`/`pwsh` if installed), commit Stage 4.
