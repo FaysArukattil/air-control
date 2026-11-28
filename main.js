@@ -75,16 +75,31 @@ function startServer() {
 }
 
 // ---------- OS input ----------
+function requireNativePkg(pkg) {
+  if (app.isPackaged) {
+    const unpackedRoot = path.join(process.resourcesPath, 'app.asar.unpacked');
+    const resolved = require.resolve(pkg, { paths: [unpackedRoot, __dirname] });
+    return require(resolved);
+  }
+  return require(pkg);
+}
+
 async function loadNut() {
   try {
-    nut = require('@nut-tree-fork/nut-js');
-    try { libnut = require('@nut-tree-fork/libnut/dist/import_libnut').libnut; } catch { libnut = null; }
+    nut = requireNativePkg('@nut-tree-fork/nut-js');
+    try { libnut = requireNativePkg('@nut-tree-fork/libnut/dist/import_libnut').libnut; } catch { libnut = null; }
     nut.mouse.config.autoDelayMs = 0;
     nut.keyboard.config.autoDelayMs = 0;
     screenSize = { w: await nut.screen.width(), h: await nut.screen.height() };
     return true;
   } catch (e) {
     console.error('nut.js failed to load:', e);
+    dialog.showMessageBox({
+      type: 'error',
+      title: 'Air Control — Input Driver Error',
+      message: 'Could not load native mouse/keyboard control.',
+      detail: `${e.message || e}\n\nTry reinstalling Air Control in /Applications and restarting the app.`,
+    });
     return false;
   }
 }
@@ -260,22 +275,40 @@ async function releaseIfDown() {
 }
 
 // ---------- permissions ----------
-async function ensurePermissions() {
-  if (process.platform !== 'darwin') return;
-  if (!systemPreferences.isTrustedAccessibilityClient(true)) {
+async function ensureCameraAccess() {
+  if (process.platform !== 'darwin') return true;
+  const status = systemPreferences.getMediaAccessStatus('camera');
+  if (status === 'granted') return true;
+  const granted = await systemPreferences.askForMediaAccess('camera');
+  if (!granted) {
     dialog.showMessageBox({
-      type: 'info',
-      message: 'Allow Air Control in System Settings > Privacy & Security > Accessibility, then restart the app.',
+      type: 'warning',
+      title: 'Camera Permission Needed',
+      message: 'Allow Air Control in System Settings > Privacy & Security > Camera, then restart the app.',
     });
   }
-  await systemPreferences.askForMediaAccess('camera');
+  return granted;
+}
+
+function ensureAccessibilityAccess() {
+  if (process.platform !== 'darwin') return true;
+  const trusted = systemPreferences.isTrustedAccessibilityClient(true);
+  if (!trusted) {
+    dialog.showMessageBox({
+      type: 'info',
+      title: 'Accessibility Permission Needed',
+      message: 'Allow Air Control in System Settings > Privacy & Security > Accessibility, then restart the app.',
+      detail: 'If you replaced an older version of Air Control, remove it from the Accessibility list (-) and add the new one (+).',
+    });
+  }
+  return trusted;
 }
 
 // ---------- window ----------
 async function createWindow() {
   const port = await startServer();
   const nutPromise = loadNut();
-  const permPromise = ensurePermissions();
+  await ensureCameraAccess();
 
   session.defaultSession.setPermissionRequestHandler((_wc, perm, cb) => cb(perm === 'media'));
 
@@ -299,10 +332,12 @@ async function createWindow() {
   });
   win.setAlwaysOnTop(true, 'floating');
   win.setMenuBarVisibility(false);
-  win.once('ready-to-show', () => win.show());
+  win.once('ready-to-show', () => {
+    win.show();
+    ensureAccessibilityAccess();
+  });
   win.webContents.on('did-finish-load', async () => {
     const nutOk = await nutPromise;
-    await permPromise;
     if (win && !win.isDestroyed()) {
       win.webContents.send('init', { screen: screenSize, nutOk, platform: process.platform });
     }

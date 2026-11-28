@@ -81,7 +81,7 @@ All packaging, CI/CD release automation, open-source documentation, supporting G
 
 ## Phase 2 Checklist
 - [x] Step 1: Diagnose nested Mach-O signing/arch & fix inside-out ad-hoc signing (`scripts/adhoc-sign.js`)
-- [ ] Step 2: Audit & harden `main.js` native load error handling, macOS permissions flow, and Info.plist / launch diagnostics
+- [x] Step 2: Audit & harden `main.js` native load error handling, macOS permissions flow, and Info.plist / launch diagnostics
 - [ ] Step 3: Add CI Mach-O, DMG mount, quarantine clear, and headless launch verification in `.github/workflows/release.yml`
 - [ ] Step 4: Create & syntax-check `install-mac.sh` and `install-windows.ps1`
 - [ ] Step 5: Audit dependency licenses & create `THIRD_PARTY_NOTICES.md`
@@ -96,6 +96,11 @@ All packaging, CI/CD release automation, open-source documentation, supporting G
   - Rewrote `scripts/adhoc-sign.js` to perform explicit **inside-out** signing (`--force --sign - --timestamp=none`) from deepest Mach-O binaries (`*.node`, `*.dylib`, `*.so`, helper executables) -> nested `.framework` / `.app` bundles -> outer `Air Control.app`, followed by per-Mach-O `--strict` + bundle `--deep --strict --verbose=2` verification.
   - Verified `npm run dist:mac` produces `dist/Air-Control-mac-arm64.dmg` containing `Air Control.app` and `Applications -> /Applications` symlink; verified packaged binary stays running cleanly (`ELECTRON_ENABLE_LOGGING=1`, with `ELECTRON_RUN_AS_NODE` unset).
 - **Network audit (pre-Stage 6)**: `main.js`, `preload.js`, `renderer/` make zero background network calls at runtime (`main.js` uses `127.0.0.1` loopback only; `renderer/app.js` only opens `https://www.buymeachai.in/faysarukattil` on user click; `scripts/fetch-model.mjs` only fetches the model during `postinstall`).
+- **Stage 2 (Native load & macOS Permissions)**:
+  - Verified `Info.plist` contains `NSCameraUsageDescription` and `NSAccessibilityUsageDescription`.
+  - Updated `main.js` (`requireNativePkg` + `loadNut`) to resolve `@nut-tree-fork/nut-js` and `@nut-tree-fork/libnut` from `process.resourcesPath/app.asar.unpacked` when packaged and display a clear `dialog.showMessageBox` error dialog if native loading fails.
+  - Split `ensurePermissions()` into `ensureCameraAccess()` (awaited before loading the renderer / camera) and `ensureAccessibilityAccess()` (shown on `ready-to-show` with clear System Settings + remove/re-add guidance if untrusted).
+  - Verified `node -c main.js`, `npm test`, `electron-builder --mac --arm64 --dir`, and 5s packaged binary launch (`STAGE2_LAUNCH_OK`).
 
 ## Phase 2 Next Steps
-1. Verify `Info.plist` keys (`NSCameraUsageDescription`, `NSAccessibilityUsageDescription`), harden `loadNut()` and `ensurePermissions()` in `main.js` (unpacked path + error/permission dialogs), commit Stage 2.
+1. Stage 3: Add CI Mach-O/arch/signature checks, DMG mount + quarantine + `xattr -cr` + 10s headless smoke launch + log artifact upload to `.github/workflows/release.yml` (`build-mac` on `macos-15`).
