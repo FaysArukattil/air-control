@@ -239,10 +239,7 @@ function resetSimState() {
 
 const REEL_ITEMS = [
   { src: '/renderer/assets/reels/mkbhd1.mp4', user: '@mkbhd', color: '#38bdf8', caption: 'The most unnecessary Easter egg. Well played.', likes: '15.2K', comments: '234', shares: '45' },
-  { src: '/renderer/assets/reels/reelsample14.mp4', user: '@mkbhd', color: '#818cf8', caption: 'Night rides and good vibes', likes: '32.1K', comments: '702', shares: '233' },
   { src: '/renderer/assets/reels/reelsample15.mp4', user: '@_gopeesh_007', color: '#34d399', caption: 'Minimal setup goals', likes: '22.3K', comments: '412', shares: '89' },
-  { src: '/renderer/assets/reels/reelsample16.mp4', user: '@kashmir_reels', color: '#f472b6', caption: 'Good books, better mood', likes: '16.5K', comments: '432', shares: '130' },
-  { src: '/renderer/assets/reels/reelsample22.mp4', user: '@tech_enthusiast', color: '#fbbf24', caption: 'Tech talk Tuesdays', likes: '18.7K', comments: '410', shares: '94' },
   { src: '/renderer/assets/reels/reelsample23.mp4', user: '@10th_katta_chunkz', color: '#fb7185', caption: 'Just vibes. No worries', likes: '25.5K', comments: '530', shares: '145' },
 ].sort(() => Math.random() - 0.5);
 

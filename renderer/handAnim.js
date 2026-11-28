@@ -113,7 +113,7 @@ function getSequence(clipId) {
         done();
       };
       img.onerror = done;
-      img.src = `/renderer/assets/frames/${clipId}/${String(idx).padStart(3, '0')}.jpg`;
+      img.src = `/renderer/assets/frames/${clipId}/${String(idx).padStart(3, '0')}.webp`;
     }
   };
   pump();
