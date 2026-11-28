@@ -644,5 +644,43 @@ const rot = (lm, deg) => { const a = deg * Math.PI / 180, c = Math.cos(a), s = M
   }
 }
 
+// 18. Resolution independence: slow hand drift + landmark noise must give the same *relative* pointer roughness on a
+//     1440 (MacBook), 1920 (typical Windows laptop) and 3840 (4K) screen. Before refWidth scaling it grew with width.
+{
+  let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647 - 0.5;
+  const roughness = (w, h) => {
+    seed = 7;
+    const events = [];
+    const eng = new GestureEngine(e => events.push(e), { w, h });
+    let t = 1000;
+    for (let i = 0; i < 30; i++) { eng.update(hand(C), t, 1); t += 33; }
+    events.length = 0;
+    for (let i = 0; i < 150; i++) {
+      const lm = hand({ cx: C.cx + i * 0.0009, cy: C.cy }).map(p => ({ x: p.x + rnd() * 0.004, y: p.y + rnd() * 0.004 }));
+      eng.update(lm, t, 1); t += 33;
+    }
+    const mv = events.filter(e => e.type === 'move');
+    let acc = 0;                                   // sum of |second difference| = jerkiness, relative to screen width
+    for (let i = 2; i < mv.length; i++) acc += Math.abs(mv[i].x - 2 * mv[i - 1].x + mv[i - 2].x);
+    return acc / w;
+  };
+  const a = roughness(1440, 900), b = roughness(1920, 1080), c = roughness(3840, 2160);
+  console.log(`      relative roughness: 1440=${a.toFixed(3)} 1920=${b.toFixed(3)} 3840=${c.toFixed(3)}`);
+  ok(b <= a * 1.1 && c <= a * 1.1, 'pointer roughness does not grow on wider screens');
+}
+
+// 19. adoptCursor(): after a real mouse/trackpad moved the OS pointer, the engine continues from there (no snap-back)
+{
+  const r = run();
+  r.wait(400, hand(C));
+  r.eng.adoptCursor(300, 200);
+  const before = r.events.length;
+  // small real hand motion after the adopt: pointer must stay near (300,200), not jump back to screen centre
+  for (let i = 0; i < 20; i++) r.step(hand({ cx: C.cx + 0.002 * i, cy: C.cy }));
+  const mv = r.events.slice(before).filter(e => e.type === 'move');
+  ok(mv.length > 0 && mv.every(e => Math.hypot(e.x - 300, e.y - 200) < 200), 'after adoptCursor the pointer continues near the adopted position');
+  ok(Math.hypot(r.eng.cursor.x - 300, r.eng.cursor.y - 200) < 200, 'engine cursor tracks the adopted position');
+}
+
 console.log(failures ? `\n${failures} FAILED` : '\nall passed');
 process.exit(failures ? 1 : 0);

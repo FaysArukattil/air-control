@@ -160,6 +160,11 @@ All packaging, CI/CD release automation, open-source documentation, supporting G
 - **Follow-up (Windows lag, stuck input & click optimization)**:
   - Diagnosed Windows lag/freeze/click-miss causes: (1) Windows ANGLE/D3D11 GPU delegate stalling `detectForVideo` on laptop integrated GPUs (`createFromOptions` succeeds without throwing, stalling frame rate below gesture tap thresholds), (2) `min: 30` fps camera constraint failing/converting on Windows 30 fps webcams, (3) Windows `CalculateNativeWinOcclusion` throttling background `requestVideoFrameCallback`, (4) `main.js` spawning `powershell.exe` (~1 s) for volume keys + calling `dragMouse` on `win32` + awaiting sync `libnut` calls, and (5) 42 unbatched Canvas `DrawingUtils` calls per frame.
   - Fixed in `main.js` & `renderer/app.js`: added adaptive live GPU → CPU XNNPACK auto-switch when `detectDt > 36–55 ms`, relaxed webcam constraints (`ideal: 30` on Windows, no `min: 30`), added `CalculateNativeWinOcclusion` / `disable-renderer-backgrounding` switches + `win.removeMenu()`, native `libnut.keyTap` for Windows volume keys (`< 1 ms`), `moveMouse` only on Windows drag, synchronous `drain()`, and 2-call batched Canvas 2D skeleton/joint rendering.
+- **Follow-up (Applied `air-control-windows-fix.zip` bundle, v1.0.4)**:
+  - Added `cursor-driver.js` + `test/cursor-driver.test.mjs`: 6 ms pointer glide on Windows (`GLIDE=true` on `win32`), `flush()` before every `down`/`up`/`click`/`rclick`, and real mouse/trackpad sharing (`adoptCursor` via `cursor-sync` IPC).
+  - Updated `renderer/gestures.mjs` & `test/gestures.test.mjs` with resolution-independent `refWidth: 1440` scaling (`_sc()`) and `adoptCursor()`.
+  - Updated `main.js` (`boostPriority()`, `UseEcoQoSForBackgroundProcess,IntensiveWakeUpThrottling`, `disable-background-timer-throttling`) and `renderer/app.js` (live 14-frame A/B delegate benchmark `air-control-delegate-v2`, `recoverLandmarker()`, 33 ms tracking watchdog when hidden/minimized, `ideal: 60` webcam frameRate).
+  - Verified `npm test` (`gestures.test.mjs` + `cursor-driver.test.mjs` — all passed) and live `AIR_PERF=1 AIR_PERF_LIVE=1` (`delegate chosen: GPU (gpu=17.5ms cpu=46.6ms)`).
 
 ## Phase 3 Next Steps
 1. Bump `"version"` to `"1.0.2"` in `package.json`, commit, push `main`, and tag `v1.0.2`.

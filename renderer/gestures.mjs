@@ -27,8 +27,12 @@ export const DEFAULTS = {
   // One Euro smoothing. Lower minCutoff = steadier when slow.
   minCutoff: 0.8,
   beta: 0.015,
-  // Stillness: the cursor ignores target changes smaller than this (screen px).
+  // Stillness: the cursor ignores target changes smaller than this (screen px at refWidth).
   deadzonePx: 9,
+  // The smoothing speed term (beta) and the dead zone are pixel based, so on a wider screen the same hand motion
+  // meant faster 'pixel speed' = less smoothing = jitter. Everything pixel based is tuned for a screen this wide
+  // and scaled for the real one (Windows laptops are usually 1920+ wide, a MacBook Air reports ~1440).
+  refWidth: 1440,
   resync: 0,               // 0 = pure relative/clutch behaviour (offset is kept)
   edgePull: 1,             // hand past the zone edge and still moving outward: spend the leftover offset (1 = cursor moves 2x there, 0 = off)
   // pinch = thumb tip <-> fingertip distance divided by palm length
@@ -191,6 +195,19 @@ export class GestureEngine {
     this.lost = true;
   }
 
+  // pixel scale of this screen relative to the width the tuning constants were made for
+  _sc() { return clamp(this.screen.w / (this.o.refWidth || 1440), 0.5, 4); }
+
+  // The OS pointer was moved by something else (real mouse / trackpad). Continue from where it is now,
+  // so control neither snaps back to the old spot nor feels dead.
+  adoptCursor(x, y) {
+    if (this.lost || !this.pos) return;
+    const W = this.screen.w - 1, H = this.screen.h - 1;
+    this.cf = { x: clamp(x, 0, W), y: clamp(y, 0, H) };
+    this.cursor = { x: Math.round(this.cf.x), y: Math.round(this.cf.y) };
+    this._rebase();
+  }
+
   _emitCursor() {
     const x = Math.round(this.cf.x), y = Math.round(this.cf.y);
     if (this.cursor && this.cursor.x === x && this.cursor.y === y) return;
@@ -210,7 +227,7 @@ export class GestureEngine {
     if (!this.cf) { this.cf = { x: tx, y: ty }; this._emitCursor(); return; }
     const dx = tx - this.cf.x, dy = ty - this.cf.y;
     const d = Math.hypot(dx, dy);
-    const dz = this.o.deadzonePx;
+    const dz = this.o.deadzonePx * this._sc();
     if (d <= dz) return;
     const k = (d - dz) / d;
     this.cf.x = clamp(this.cf.x + dx * k, 0, W);
@@ -291,9 +308,10 @@ export class GestureEngine {
     const nx = clamp(((1 - ax) - 0.5) / (2 * hw) + 0.5, -2, 3);
     const ny = clamp((ay - 0.5) / (2 * hh) + 0.5, -2, 3);
     const ts = t / 1000;
+    const sc = this._sc();            // filter in reference pixels so smoothing feels the same on any resolution
     this.pos = {
-      x: this.fx.filter(nx * this.screen.w, ts),
-      y: this.fy.filter(ny * this.screen.h, ts),
+      x: this.fx.filter(nx * this.screen.w / sc, ts) * sc,
+      y: this.fy.filter(ny * this.screen.h / sc, ts) * sc,
     };
 
     const dpx = this.lastPos ? this.pos.x - this.lastPos.x : 0;

@@ -9,4 +9,5 @@ contextBridge.exposeInMainWorld('air', {
 	setTrackingActive: (active) => ipcRenderer.send('tracking-active', !!active),
 	perf: (label, extra) => ipcRenderer.send('perf', label, extra),
 	onInit: (cb) => ipcRenderer.on('init', (_e, data) => cb(data)),
+	onCursorSync: (cb) => ipcRenderer.on('cursor-sync', (_e, data) => cb(data)),
 });

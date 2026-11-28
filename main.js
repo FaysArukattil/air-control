@@ -3,6 +3,8 @@ const { app, BrowserWindow, ipcMain, session, systemPreferences, dialog, screen:
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
+const os = require('node:os');
+const { CursorDriver } = require('./cursor-driver');
 
 const PERF = process.env.AIR_PERF === '1';
 const PERF_T0 = PERF ? Date.now() : 0;
@@ -13,7 +15,12 @@ function perfMark(label, extra = '') {
 }
 
 let libnut = null;                // direct native OS input bridge (@nut-tree-fork/libnut)
+let driver = null;               // smooth pointer glide + real mouse/trackpad sharing (cursor-driver.js)
 let isDown = false;
+// Glide smooths the 30 fps webcam steps on Windows. macOS already feels right, so it stays a straight pass-through
+// there unless forced on (AIR_GLIDE=1). AIR_GLIDE=0 forces it off. AIR_EXTERNAL=0 turns off trackpad sharing.
+const GLIDE = process.env.AIR_GLIDE ? process.env.AIR_GLIDE === '1' : process.platform === 'win32';
+const SHARE_WITH_MOUSE = process.env.AIR_EXTERNAL !== '0';
 let reelMode = 'keys';               // 'keys' | 'wheel' (auto-detect reels, use that method there) | 'reels' (always one step) | 'page' (always continuous)
 const REEL_TITLES = /reels?\b|shorts|tiktok|instagram|snapchat|spotlight|youtube/i;   // active window titles treated as "reels" (edit to taste)
 const REEL_WHEEL_SCROLL = 45;        // wheel notches to scroll a full video completely in reel apps
@@ -98,7 +105,13 @@ async function loadNut() {
     libnut.setKeyboardDelay(0);
     const sz = libnut.getScreenSize();
     screenSize = { w: sz.width, h: sz.height };
-    perfMark('nut/libnut loaded', `libnut=${!!libnut}`);
+    driver = new CursorDriver({
+      libnut, platform: process.platform, glide: GLIDE, detectExternal: SHARE_WITH_MOUSE,
+      isDown: () => isDown,
+      // a real mouse/trackpad moved the pointer: tell the gesture engine to carry on from there
+      onResync: (x, y) => { if (win && !win.isDestroyed()) win.webContents.send('cursor-sync', { x, y }); },
+    });
+    perfMark('nut/libnut loaded', `libnut=${!!libnut} glide=${GLIDE}`);
     return true;
   } catch (e) {
     console.error('libnut failed to load:', e);
@@ -141,18 +154,14 @@ async function drain() {
 function perform(ev) {
   if (!libnut) return;
   switch (ev.type) {
-    case 'move': {
-      const x = Math.round(ev.x), y = Math.round(ev.y);
-      // macOS needs CGEventLeftMouseDragged while button is held; Windows SendInput move works natively while down
-      return process.platform === 'darwin' && isDown && libnut.dragMouse
-        ? libnut.dragMouse(x, y)
-        : libnut.moveMouse(x, y);
-    }
-    // libnut is synchronous (no async/promise overhead) => the click lands the instant the gesture fires
-    case 'down': isDown = true; return libnut.mouseToggle('down', 'left');
-    case 'up': isDown = false; return libnut.mouseToggle('up', 'left');
-    case 'click': return libnut.mouseClick('left');
-    case 'rclick': return libnut.mouseClick('right');
+    // the driver glides toward the hand (and dragMouse-on-macOS / trackpad sharing live there)
+    case 'move': return driver ? driver.moveTo(ev.x, ev.y) : libnut.moveMouse(Math.round(ev.x), Math.round(ev.y));
+    // libnut is synchronous (no async/promise overhead) => the click lands the instant the gesture fires.
+    // flush() first so the pointer is exactly on the aimed spot, never somewhere along the glide.
+    case 'down': driver?.flush(); isDown = true; return libnut.mouseToggle('down', 'left');
+    case 'up': driver?.flush(); isDown = false; return libnut.mouseToggle('up', 'left');
+    case 'click': driver?.flush(); return libnut.mouseClick('left');
+    case 'rclick': driver?.flush(); return libnut.mouseClick('right');
     case 'reel': {
       const next = ev.dir === 'next';
       return isPageContext().then((pageCtx) => {
@@ -372,6 +381,22 @@ function ensureAccessibilityAccess() {
   return trusted;
 }
 
+// ---------- keep Air Control at full speed while ANOTHER app has focus ----------
+// The whole point of the app is that you work in other windows, so Air Control is almost never the foreground
+// window. Windows (and Chromium) can lower the priority of background processes, which can make hand tracking
+// choppy or stall once you click another app. Raise our processes a notch so that cannot happen.
+function boostPriority() {
+  if (process.platform !== 'win32') return;
+  try {
+    const level = os.constants.priority.PRIORITY_ABOVE_NORMAL;
+    for (const m of app.getAppMetrics()) {
+      if (m.type === 'Browser' || m.type === 'Tab' || m.type === 'GPU') {
+        try { os.setPriority(m.pid, level); } catch { }
+      }
+    }
+  } catch { }
+}
+
 // ---------- window ----------
 let powerBlockerId = null;
 
@@ -419,6 +444,9 @@ async function createWindow() {
     if (win && !win.isDestroyed()) {
       win.webContents.send('init', { screen: screenSize, nutOk, accessibilityOk, platform: process.platform });
     }
+    boostPriority();
+    setTimeout(boostPriority, 3000);      // renderer / GPU processes may spawn a little later
+    setTimeout(boostPriority, 12000);
   });
   const urlParams = [];
   if (PERF) urlParams.push(`perf=${PERF_T0}`);
@@ -453,13 +481,19 @@ ipcMain.on('perf', (_e, label, extra) => perfMark(`renderer: ${label}`, extra));
 app.commandLine.appendSwitch('log-level', '3');
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
+app.commandLine.appendSwitch('disable-background-timer-throttling');
 if (process.platform === 'win32') {
-  app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+  // NOTE: appendSwitch('disable-features', ...) REPLACES any earlier value, so every feature goes in ONE list.
+  //  CalculateNativeWinOcclusion      stops Windows from deciding the window is "hidden" and pausing video frames
+  //  UseEcoQoSForBackgroundProcess    stops Chromium putting the renderer on slow efficiency cores when unfocused
+  //  IntensiveWakeUpThrottling        no timer throttling for a page that is not in front
+  app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion,UseEcoQoSForBackgroundProcess,IntensiveWakeUpThrottling');
 }
 process.on('SIGTERM', () => { releaseIfDown(); app.exit(0); });
 app.whenReady().then(createWindow);
 app.on('before-quit', () => {
   releaseIfDown();
+  driver?.dispose();
   if (powerBlockerId !== null) { powerSaveBlocker.stop(powerBlockerId); powerBlockerId = null; }
 });
 app.on('window-all-closed', () => app.quit());

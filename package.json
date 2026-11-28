@@ -13,7 +13,7 @@
   "scripts": {
     "postinstall": "node scripts/fetch-model.mjs",
     "start": "electron .",
-    "test": "node test/gestures.test.mjs",
+    "test": "node test/gestures.test.mjs && node test/cursor-driver.test.mjs",
     "replay": "node scripts/replay.mjs",
     "model": "node scripts/fetch-model.mjs",
     "dist": "electron-builder",
@@ -38,6 +38,7 @@
     "files": [
       "main.js",
       "preload.js",
+      "cursor-driver.js",
       "build/**",
       "renderer/**",
       "models/**",
