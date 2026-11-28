@@ -1,5 +1,5 @@
 import { GestureEngine, DEFAULTS } from './gestures.mjs';
-import { GESTURES, GESTURE_BY_ID, startHandAnimationLoop, preloadClip } from './handAnim.js';
+import { GESTURES, GESTURE_BY_ID, startHandAnimationLoop, preloadClip, scheduleIdlePreload, wakeHandAnimations } from './handAnim.js';
 
 const $ = (id) => document.getElementById(id);
 const video = $('video'), canvas = $('overlay'), ctx = canvas.getContext('2d');
@@ -187,6 +187,7 @@ function setView(view) {
     applySettings();
     if (isRealControl(view) && !trackerPromise) ensureTracker();
   }
+  wakeHandAnimations();
 }
 
 $('goto-practice').onclick = () => { pracIdx = 0; resetSimState(); setView('practice'); };
@@ -221,6 +222,7 @@ function openSpotlight(id) {
   $('spot-detail').textContent = g.detail;
   $('spot-tip').textContent = 'Tip: ' + g.tip;
   $('spotlight-modal').classList.add('open');
+  wakeHandAnimations();
 }
 
 const GALLERY_ACCENT = {
@@ -992,9 +994,32 @@ bridge.onInit((d) => {
 });
 
 // ---------- camera + model ----------
+const DELEGATE_KEY = 'air-control-delegate-v1';
+const GPU_TIMEOUT_MS = 3500;
 let perfVideoFrame = false, perfLandmark = false, perfMoved = false;
 let perfFrameCount = 0, perfDetectSum = 0, perfTotalSum = 0;
+let lastDetectTs = 0;
 let landmarkerPromise = null;
+
+function withTimeout(promise, ms) {
+  return Promise.race([
+    promise,
+    new Promise((_, rej) => setTimeout(() => rej(new Error(`Delegate timeout (${ms}ms)`)), ms)),
+  ]);
+}
+
+function warmupLandmarker(lmInstance) {
+  try {
+    const c = document.createElement('canvas');
+    c.width = 64; c.height = 64;
+    const t0 = PERF ? performance.now() : 0;
+    const ts = Math.max(1, Math.floor(performance.now()));
+    lmInstance.detectForVideo(c, ts);
+    lastDetectTs = ts;
+    if (PERF) rPerf('model warmup done', `dt=${Math.round(performance.now() - t0)}ms`);
+  } catch { }
+}
+
 function ensureLandmarker() {
   if (landmarkerPromise) return landmarkerPromise;
   landmarkerPromise = (async () => {
@@ -1007,21 +1032,40 @@ function ensureLandmarker() {
       runningMode: 'VIDEO', numHands: 1,
       minHandDetectionConfidence: 0.6, minHandPresenceConfidence: 0.6, minTrackingConfidence: 0.6,
     });
+
+    let cachedDelegate = null;
+    try { cachedDelegate = localStorage.getItem(DELEGATE_KEY); } catch { }
+    let chosen = PERF_DELEGATE || (cachedDelegate === 'CPU' ? 'CPU' : 'GPU');
     const tM0 = PERF ? performance.now() : 0;
-    let chosen = PERF_DELEGATE || 'GPU';
-    try { landmarker = await make(chosen); } catch { chosen = 'CPU'; landmarker = await make('CPU'); }
+    if (chosen === 'GPU') {
+      try {
+        landmarker = await withTimeout(make('GPU'), GPU_TIMEOUT_MS);
+        try { localStorage.setItem(DELEGATE_KEY, 'GPU'); } catch { }
+      } catch {
+        chosen = 'CPU';
+        landmarker = await make('CPU');
+        if (!PERF_DELEGATE) try { localStorage.setItem(DELEGATE_KEY, 'CPU'); } catch { }
+      }
+    } else {
+      landmarker = await make('CPU');
+    }
     if (PERF) rPerf('model created', `delegate=${chosen}, dt=${Math.round(performance.now() - tM0)}ms`);
+    warmupLandmarker(landmarker);
     window.DrawingUtils = vision.DrawingUtils; window.HandLandmarkerClass = vision.HandLandmarker;
     return landmarker;
   })();
   return landmarkerPromise;
 }
 
+// Kick off MediaPipe import/WASM/model init immediately while UI + camera spin up
+ensureLandmarker().catch(() => { });
+
 let trackerPromise = null;
 function ensureTracker() {
   if (trackerPromise) return trackerPromise;
   trackerPromise = (async () => {
     if (!engine) makeEngine();
+    msg('Starting camera and model…');
     const camTask = (async () => {
       const tC0 = PERF ? performance.now() : 0;
       const stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480, frameRate: { ideal: 60, min: 30 } }, audio: false });
@@ -1035,7 +1079,8 @@ function ensureTracker() {
     try { await modelTask; } catch (e) {
       return msg('Hand model failed to load: ' + e.message + '. Run "npm run model" to download models/hand_landmarker.task.', true);
     }
-    if (nutOk) msg('Ready. Open palm steers cursor, fist pauses, pinch clicks, V/Rock scrolls, thumb poses adjust volume & brightness.');
+    msg('Warming up hand tracking…');
+    bridge.setTrackingActive?.(true);
     loop();
   })();
   return trackerPromise;
@@ -1047,9 +1092,6 @@ async function start() {
   setView(onboarded ? 'live' : 'onboarding');
 
   if (!onboarded) {
-    // Warm up MediaPipe + first practice clip in background so clicking Get Started is instant
-    ensureLandmarker().catch(() => { });
-    preloadClip('move');
     startHandAnimationLoop();
   } else {
     startHandAnimationLoop();
@@ -1061,15 +1103,22 @@ const MODE_LABEL = { 'no hand': 'No hand', point: 'Moving', pinch: 'Aiming', hol
 const MODE_COLOR = { pinch: '#ffd60a', hold: '#ff453a', drag: '#ff453a', rhold: '#0a84ff', scroll: '#0a84ff', knob: '#0a84ff', volume: '#0a84ff', brightness: '#ffd60a', reel: '#0a84ff', reelDone: '#30d158', clutch: '#9ca3af', point: '#30d158', 'no hand': '#6b7280' };
 let lastVideoTime = -1;
 
+let firstResultReady = false;
 function loop() {
   if (video.readyState >= 2 && video.currentTime !== lastVideoTime) {
     lastVideoTime = video.currentTime;
-    const now = performance.now();
+    const now = Math.max(lastDetectTs + 1, performance.now());
+    lastDetectTs = now;
     if (PERF && !perfVideoFrame) { perfVideoFrame = true; rPerf('first video frame', `${video.videoWidth}x${video.videoHeight}`); }
     const tD0 = PERF ? performance.now() : 0;
     const res = landmarker.detectForVideo(video, now);
     const tD1 = PERF ? performance.now() : 0;
     const lm = res.landmarks && res.landmarks[0] && res.landmarks[0].length === 21 ? res.landmarks[0] : null;
+    if (!firstResultReady) {
+      firstResultReady = true;
+      if (nutOk) msg('Ready. Open palm steers cursor, fist pauses, pinch clicks, V/Rock scrolls, thumb poses adjust volume & brightness.');
+      scheduleIdlePreload();
+    }
     if (PERF && !perfLandmark) { perfLandmark = true; rPerf('first landmark result', `detectDt=${Math.round(tD1 - tD0)}ms, hand=${!!lm}`); }
     const aspect = video.videoWidth / video.videoHeight;
     frameEvents = [];
@@ -1092,12 +1141,17 @@ function loop() {
   (video.requestVideoFrameCallback ? video.requestVideoFrameCallback.bind(video) : requestAnimationFrame)(loop);
 }
 
+const drawingUtilsCache = new WeakMap();
+const FINGER_TIPS = [4, 8, 12, 16, 20];
+const ACTIVE_TIP_MODES = new Set(['pinch', 'hold', 'drag', 'rhold', 'scroll', 'knob', 'volume', 'brightness', 'reel', 'reelDone']);
+
 function drawLandmarksOn(targetCanvas, targetCtx, lm, color, info, drawVideoBg = false) {
   if (targetCanvas.width !== video.videoWidth) { targetCanvas.width = video.videoWidth; targetCanvas.height = video.videoHeight; }
   targetCtx.clearRect(0, 0, targetCanvas.width, targetCanvas.height);
   if (drawVideoBg) targetCtx.drawImage(video, 0, 0, targetCanvas.width, targetCanvas.height);
   if (lm && window.DrawingUtils) {
-    const du = new window.DrawingUtils(targetCtx);
+    let du = drawingUtilsCache.get(targetCtx);
+    if (!du) { du = new window.DrawingUtils(targetCtx); drawingUtilsCache.set(targetCtx, du); }
     du.drawConnectors(lm, window.HandLandmarkerClass.HAND_CONNECTIONS, { color: 'rgba(255,255,255,0.45)', lineWidth: 1.8 });
     du.drawLandmarks(lm, { color, lineWidth: 1, radius: 2 });
     const anchor = info.anchorPt || lm[12];
@@ -1106,13 +1160,15 @@ function drawLandmarksOn(targetCanvas, targetCtx, lm, color, info, drawVideoBg =
     targetCtx.strokeStyle = color;
     targetCtx.lineWidth = 2.5;
     targetCtx.stroke();
-    for (const idx of [4, 8, 12, 16, 20]) {
-      const p = lm[idx];
-      targetCtx.beginPath();
-      targetCtx.arc(p.x * targetCanvas.width, p.y * targetCanvas.height, 4.5, 0, 7);
-      targetCtx.fillStyle = ['pinch', 'hold', 'drag', 'rhold', 'scroll', 'knob', 'volume', 'brightness', 'reel', 'reelDone'].includes(info.mode) ? color : 'rgba(255,255,255,0.72)';
-      targetCtx.fill();
+    targetCtx.fillStyle = ACTIVE_TIP_MODES.has(info.mode) ? color : 'rgba(255,255,255,0.72)';
+    targetCtx.beginPath();
+    for (let i = 0; i < FINGER_TIPS.length; i++) {
+      const p = lm[FINGER_TIPS[i]];
+      const px = p.x * targetCanvas.width, py = p.y * targetCanvas.height;
+      targetCtx.moveTo(px + 4.5, py);
+      targetCtx.arc(px, py, 4.5, 0, 7);
     }
+    targetCtx.fill();
   }
 }
 
@@ -1145,12 +1201,22 @@ function updateClutchDemo(info) {
   }
 }
 
+let lastReeling = null, lastProgWidth = '', lastModeLabel = '', lastModeColor = '', lastPipMode = '', lastPipColor = '';
+
 function draw(lm, info) {
+  if (document.hidden) return;
   const color = MODE_COLOR[info.mode] || '#30d158';
   const pb = $('prog-bar'), rv = info.reel;
   const reeling = info.mode === 'reel' || info.mode === 'reelDone';
-  pb.parentElement.style.display = reeling ? 'block' : 'none';
-  pb.style.width = reeling && rv ? Math.round((info.mode === 'reelDone' ? 1 : rv.progress) * 100) + '%' : '0';
+  if (reeling !== lastReeling) {
+    lastReeling = reeling;
+    pb.parentElement.style.display = reeling ? 'block' : 'none';
+  }
+  const progW = reeling && rv ? Math.round((info.mode === 'reelDone' ? 1 : rv.progress) * 100) + '%' : '0';
+  if (progW !== lastProgWidth) {
+    lastProgWidth = progW;
+    pb.style.width = progW;
+  }
 
   let label = MODE_LABEL[info.mode] || info.mode;
   const rn = rv && rv.kind === 'prev' ? 'Previous' : 'Next';
@@ -1162,17 +1228,20 @@ function draw(lm, info) {
 
   if (activeView === 'practice') {
     drawLandmarksOn(pipCanvas, pipCtx, lm, color, info, true);
-    $('pip-mode').textContent = label;
-    $('pip-mode').style.color = color;
+    if (label !== lastPipMode) { lastPipMode = label; $('pip-mode').textContent = label; }
+    if (color !== lastPipColor) { lastPipColor = color; $('pip-mode').style.color = color; }
     const chId = CHALLENGES[pracIdx].id;
     if (chId === 'clutch') updateClutchDemo(info);
     else if (chId === 'volume' || chId === 'brightness') updateKnobPoseLive(info, chId);
     else if (chId === 'reels') updateReelPoseLive(info);
   } else if (activeView === 'live') {
     drawLandmarksOn(canvas, ctx, lm, color, info, false);
-    $('mode').textContent = label;
-    $('mode-dot').style.background = color;
-    $('hud')?.style.setProperty('--mode-color', color);
+    if (label !== lastModeLabel) { lastModeLabel = label; $('mode').textContent = label; }
+    if (color !== lastModeColor) {
+      lastModeColor = color;
+      $('mode-dot').style.background = color;
+      $('hud')?.style.setProperty('--mode-color', color);
+    }
   }
 }
 

@@ -132,9 +132,15 @@ All packaging, CI/CD release automation, open-source documentation, supporting G
 
 ## Phase 3 Checklist
 - [x] Stage 0: Baseline startup timing (`AIR_PERF=1`) and disk/app/DMG sizes (`docs/PERFORMANCE.md` Before table)
-- [ ] Stage 1: Startup delay / lag fixes (`handAnim.js` lazy preload, `app.js` early model/delegate cache + warmup + loading UI, `main.js` startup/throttling, per-frame smoothness & budget)
+- [x] Stage 1: Startup delay / lag fixes (`handAnim.js` lazy preload, `app.js` early model/delegate cache + warmup + loading UI, `main.js` startup/throttling, per-frame smoothness & budget)
 - [ ] Stage 2: Installer and app size reduction (compression/locales/files pruning, MediaPipe WASM trimming, nut.js/libnut investigation, dependency & asset optimization, rebuild + verify)
 - [ ] Stage 3: Final `docs/PERFORMANCE.md` report, `README.md` Performance section, and final verification
 
+## Phase 3 Findings (Stage 1)
+- **Stage 1.1 (`renderer/handAnim.js`)**: Replaced 12x eager frame decoding with frame-0-first lazy loading + `requestIdleCallback` queue (`maxConc = 2–3`) triggered after `firstResultReady`; paused animation rAF when `document.hidden` or zero visible `[data-hand-gesture]` canvases exist (zero rAF churn in Live view).
+- **Stage 1.2–1.6 (`renderer/app.js`, `main.js`, `preload.js`)**:
+  - Kicked off `ensureLandmarker()` immediately at script start, cached working delegate (`GPU`/`CPU`) in `localStorage` with `3500ms` GPU timeout fallback, and added `64x64` dummy canvas warmup right after model creation (moved `295ms` cold shader compile into camera open time → first real webcam frame down to **`20ms`**).
+  - Unblocked `BrowserWindow` creation from `ensureCameraAccess()` (`window shown` `803ms → 456ms`), added `powerSaveBlocker` (`prevent-app-suspension`) while tracking is active, cached `DrawingUtils` in a `WeakMap`, skipped canvas/DOM updates when `document.hidden`, and memoized HUD DOM writes (`avgFrame` `23.20ms → 14.77ms`, non-ML frame overhead `0.08ms`).
+
 ## Phase 3 Next Steps
-1. Stage 1.1 & 1.2: Fix `renderer/handAnim.js` frame preload storm (lazy-load active gesture first frame immediately, concurrency 2-3, `requestIdleCallback` background preload after tracking starts) and optimize `renderer/app.js` model/delegate startup (cached working delegate in `localStorage`, immediate `ensureLandmarker()` + dummy canvas warm-up during camera open).
+1. Stage 2.1–2.4: Prune Electron locales (`electronLanguages: ["en-US"]` + Windows `locales/*.pak` cleanup), prune dev/map/dts files + duplicate MediaPipe WASMs, switch `main.js` from `@nut-tree-fork/nut-js` to direct `@nut-tree-fork/libnut` (`package.json` dep removal + `npm install` refresh), and measure app/DMG size after each.

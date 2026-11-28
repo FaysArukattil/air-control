@@ -1,5 +1,5 @@
 // Electron main process: window, local static server, and the OS input bridge (nut.js).
-const { app, BrowserWindow, ipcMain, session, systemPreferences, dialog, screen: eScreen, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, session, systemPreferences, dialog, screen: eScreen, shell, powerSaveBlocker } = require('electron');
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -329,20 +329,23 @@ function ensureAccessibilityAccess() {
 }
 
 // ---------- window ----------
+let powerBlockerId = null;
+
 async function createWindow() {
   perfMark('app ready');
   const port = await startServer();
   perfMark('local server listening', `port=${port}`);
   const nutPromise = loadNut();
-  await ensureCameraAccess();
+  // Request camera permission in parallel with window creation instead of blocking BrowserWindow
+  const camPermPromise = ensureCameraAccess();
 
-  session.defaultSession.setPermissionRequestHandler((_wc, perm, cb) => cb(perm === 'media'));
+  session.defaultSession.setPermissionRequestHandler(async (_wc, perm, cb) => {
+    if (perm !== 'media') return cb(false);
+    try { await camPermPromise; } catch { }
+    cb(true);
+  });
 
-  const dockIcon = path.join(__dirname, 'build', 'icon.png');
   const winIcon = path.join(__dirname, 'build', process.platform === 'win32' ? 'icon.ico' : 'icon.png');
-  if (!app.isPackaged && process.platform === 'darwin' && app.dock && fs.existsSync(dockIcon)) {
-    app.dock.setIcon(dockIcon);
-  }
 
   win = new BrowserWindow({
     width: 520, height: 740, minWidth: 440, minHeight: 620,
@@ -377,6 +380,11 @@ async function createWindow() {
   if (process.env.AIR_PERF_DELEGATE) urlParams.push(`delegate=${encodeURIComponent(process.env.AIR_PERF_DELEGATE)}`);
   const urlQuery = urlParams.length ? `?${urlParams.join('&')}` : '';
   await win.loadURL(`http://127.0.0.1:${port}/renderer/index.html${urlQuery}`);
+
+  if (!app.isPackaged && process.platform === 'darwin' && app.dock) {
+    const dockIcon = path.join(__dirname, 'build', 'icon.png');
+    if (fs.existsSync(dockIcon)) app.dock.setIcon(dockIcon);
+  }
 }
 
 ipcMain.on('input', (_e, ev) => inject(ev));
@@ -390,10 +398,17 @@ ipcMain.handle('save-log', async (_e, name, text) => {
 });
 ipcMain.on('pin', (_e, v) => win && win.setAlwaysOnTop(!!v, 'floating'));
 ipcMain.on('open-external', (_e, url) => { if (typeof url === 'string' && /^https:\/\//.test(url)) shell.openExternal(url); });
+ipcMain.on('tracking-active', (_e, active) => {
+  if (active && powerBlockerId === null) powerBlockerId = powerSaveBlocker.start('prevent-app-suspension');
+  else if (!active && powerBlockerId !== null) { powerSaveBlocker.stop(powerBlockerId); powerBlockerId = null; }
+});
 ipcMain.on('perf', (_e, label, extra) => perfMark(`renderer: ${label}`, extra));
 
 app.commandLine.appendSwitch('log-level', '3');
 process.on('SIGTERM', () => { releaseIfDown(); app.exit(0); });
 app.whenReady().then(createWindow);
-app.on('before-quit', () => { releaseIfDown(); });
+app.on('before-quit', () => {
+  releaseIfDown();
+  if (powerBlockerId !== null) { powerSaveBlocker.stop(powerBlockerId); powerBlockerId = null; }
+});
 app.on('window-all-closed', () => app.quit());

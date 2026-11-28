@@ -70,61 +70,112 @@ export const GESTURES = [
 
 export const GESTURE_BY_ID = Object.fromEntries(GESTURES.map((g) => [g.id, g]));
 
-// ---------- Lightweight Frame Sequence Loader ----------
+// ---------- Lightweight Lazy Frame Sequence Loader ----------
 let manifest = null;
+let manifestPromise = null;
 const sequences = new Map();
+const rIdle = typeof requestIdleCallback === 'function'
+  ? (cb) => requestIdleCallback(cb, { timeout: 600 })
+  : (cb) => setTimeout(() => cb({ timeRemaining: () => 8 }), 16);
 
 async function ensureManifest() {
   if (manifest) return manifest;
-  try {
-    const res = await fetch('/renderer/assets/frames/manifest.json');
-    manifest = await res.json();
-  } catch {
-    manifest = {};
+  if (!manifestPromise) {
+    manifestPromise = fetch('/renderer/assets/frames/manifest.json')
+      .then((res) => res.json())
+      .catch(() => ({}))
+      .then((m) => { manifest = m; return manifest; });
   }
-  return manifest;
+  return manifestPromise;
 }
 
-function getSequence(clipId) {
-  if (sequences.has(clipId)) return sequences.get(clipId);
+function loadSingleFrame(seq, idx) {
+  if (seq.requested[idx]) return Promise.resolve();
+  seq.requested[idx] = true;
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.decoding = 'async';
+    img.onload = async () => {
+      try { if (img.decode) await img.decode(); } catch { }
+      seq.frames[idx] = img;
+      seq.loaded++;
+      resolve();
+    };
+    img.onerror = () => resolve();
+    img.src = `/renderer/assets/frames/${seq.id}/${String(idx).padStart(3, '0')}.webp`;
+  });
+}
+
+function pumpSequence(seq, maxConc = 3) {
+  if (seq.loading || seq.nextIdx >= seq.count) return;
+  seq.loading = true;
+  let active = 0;
+  const pump = () => {
+    if (seq.paused) { seq.loading = false; return; }
+    while (active < maxConc && seq.nextIdx < seq.count) {
+      const idx = seq.nextIdx++;
+      if (seq.requested[idx]) continue;
+      active++;
+      loadSingleFrame(seq, idx).then(() => {
+        active--;
+        if (seq.nextIdx < seq.count && !seq.paused) {
+          rIdle(pump);
+        } else if (active === 0) {
+          seq.loading = false;
+        }
+      });
+    }
+    if (seq.nextIdx >= seq.count && active === 0) seq.loading = false;
+  };
+  rIdle(pump);
+}
+
+function getSequence(clipId, loadFull = true) {
+  if (sequences.has(clipId)) {
+    const existing = sequences.get(clipId);
+    if (loadFull && existing.nextIdx < existing.count) pumpSequence(existing, 3);
+    return existing;
+  }
   if (!manifest || !manifest[clipId]) return null;
 
   const { count, dur } = manifest[clipId];
   const frames = new Array(count).fill(null);
-  const seq = { id: clipId, count, dur, frames, loaded: 0, loading: false };
+  const requested = new Array(count).fill(false);
+  const seq = { id: clipId, count, dur, frames, requested, loaded: 0, nextIdx: 1, loading: false, paused: false };
   sequences.set(clipId, seq);
 
-  // Decode frames ahead cleanly (max 12 concurrent) with img.decode() so playback never stutters
-  seq.loading = true;
-  let nextIdx = 0;
-  let active = 0;
-  const maxConc = 12;
-  const pump = () => {
-    while (active < maxConc && nextIdx < count) {
-      const idx = nextIdx++;
-      active++;
-      const img = new Image();
-      img.decoding = 'async';
-      const done = () => { active--; pump(); };
-      img.onload = async () => {
-        try { if (img.decode) await img.decode(); } catch { }
-        frames[idx] = img;
-        seq.loaded++;
-        done();
-      };
-      img.onerror = done;
-      img.src = `/renderer/assets/frames/${clipId}/${String(idx).padStart(3, '0')}.webp`;
-    }
-  };
-  pump();
+  // Immediately decode frame 0 so the first paint never waits on the full sequence
+  loadSingleFrame(seq, 0);
+  if (loadFull && count > 1) pumpSequence(seq, 3);
   return seq;
 }
 
-export async function preloadClip(gestureId) {
+export async function preloadClip(gestureId, { full = true } = {}) {
   await ensureManifest();
   const g = GESTURE_BY_ID[gestureId];
   if (!g) return;
-  for (const cid of g.clips) getSequence(cid);
+  for (const cid of g.clips) getSequence(cid, full);
+}
+
+let bgPreloadScheduled = false;
+export function scheduleIdlePreload() {
+  if (bgPreloadScheduled) return;
+  bgPreloadScheduled = true;
+  const ids = GESTURES.map((g) => g.id);
+  let i = 0;
+  const step = async () => {
+    if (i >= ids.length) return;
+    await ensureManifest();
+    const g = GESTURE_BY_ID[ids[i++]];
+    if (g) {
+      for (const cid of g.clips) {
+        const seq = getSequence(cid, false);
+        if (seq && seq.nextIdx < seq.count && !seq.loading) pumpSequence(seq, 2);
+      }
+    }
+    if (i < ids.length) rIdle(step);
+  };
+  rIdle(step);
 }
 
 function sampleClipAt(gestureId, timeMs) {
@@ -389,20 +440,37 @@ function drawSequenceToCanvas(canvas, sample) {
 }
 
 let animStarted = false;
+let animRafId = 0;
+let cachedCanvases = null;
+
+function runAnimTick(now) {
+  animRafId = 0;
+  if (document.hidden) return;
+  if (!cachedCanvases) cachedCanvases = [...document.querySelectorAll('canvas[data-hand-gesture]')];
+  let anyVisible = false;
+  for (const c of cachedCanvases) {
+    const gid = c.dataset.handGesture;
+    if (!gid || c.offsetParent === null) continue;
+    anyVisible = true;
+    const sample = sampleClipAt(gid, now);
+    drawSequenceToCanvas(c, sample);
+  }
+  if (anyVisible) animRafId = requestAnimationFrame(runAnimTick);
+}
+
+export function wakeHandAnimations() {
+  cachedCanvases = null;
+  if (animStarted && manifest && !animRafId && !document.hidden) {
+    animRafId = requestAnimationFrame(runAnimTick);
+  }
+}
+
 export async function startHandAnimationLoop() {
-  if (animStarted) return;
+  if (animStarted) { wakeHandAnimations(); return; }
   animStarted = true;
   await ensureManifest();
-
-  const tick = (now) => {
-    const canvases = document.querySelectorAll('canvas[data-hand-gesture]');
-    for (const c of canvases) {
-      const gid = c.dataset.handGesture;
-      if (!gid || c.offsetParent === null) continue;
-      const sample = sampleClipAt(gid, now);
-      drawSequenceToCanvas(c, sample);
-    }
-    requestAnimationFrame(tick);
-  };
-  requestAnimationFrame(tick);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) wakeHandAnimations();
+  });
+  wakeHandAnimations();
 }
