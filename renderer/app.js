@@ -119,7 +119,7 @@ $('reset-settings')?.addEventListener('click', () => {
 });
 
 $('support-chai')?.addEventListener('click', () => {
-  bridge.openExternal('<CHAI_URL>');
+  bridge.openExternal('https://www.buymeachai.in/faysarukattil');
 });
 
 syncSettingsUI();

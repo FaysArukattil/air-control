@@ -6,8 +6,8 @@ Thanks for wanting to help improve Air Control! Contributions of all sizes—bug
 
 1. **Fork** the repository on GitHub and clone your fork:
    ```bash
-   git clone https://github.com/<your-username>/<REPO>.git
-   cd <REPO>
+   git clone https://github.com/<your-username>/air-control.git
+   cd air-control
    ```
 2. **Create a branch** for your change:
    ```bash

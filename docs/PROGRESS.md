@@ -7,9 +7,7 @@ Package **Air Control** for one-click unsigned distribution via GitHub Actions:
 - Professional open-source README, MIT license, issue templates, Buy Me a Chai funding/support, and release docs.
 
 ## 2. Placeholders still to replace
-- `<GITHUB_USER>` — appears in: `package.json`, `README.md`, `LICENSE`
-- `<REPO>` — appears in: `package.json`, `README.md`, `CONTRIBUTING.md`
-- `<CHAI_URL>` — appears in: `README.md`, `.github/FUNDING.yml`, `renderer/index.html` / `renderer/app.js` (if in-app link added)
+- None — all placeholders replaced (`FaysArukattil`, `air-control`, `https://www.buymeachai.in/faysarukattil`).
 
 ## 3. Task checklist
 
@@ -27,15 +25,15 @@ Package **Air Control** for one-click unsigned distribution via GitHub Actions:
 - [x] Rewrite `README.md` following the 12-part structure (`README.md`)
 
 ### Section 4: Supporting files
-- [x] Create `LICENSE` (MIT, Copyright 2026 `<GITHUB_USER>`)
+- [x] Create `LICENSE` (MIT, Copyright 2026 `FaysArukattil`)
 - [x] Create `CONTRIBUTING.md`
 - [x] Create `.github/ISSUE_TEMPLATE/bug_report.md` and `feature_request.md`
-- [x] Create `.github/FUNDING.yml` (`custom: ["<CHAI_URL>"]`)
+- [x] Create `.github/FUNDING.yml` (`custom: ["https://www.buymeachai.in/faysarukattil"]`)
 - [x] Create `docs/RELEASING.md`
 - [x] Review/update `.gitignore` (`dist/`, `node_modules/`, `.DS_Store`, `*.log`; `models/hand_landmarker.task` kept committed)
 
 ### Section 5: Optional in-app support link
-- [x] Add unobtrusive `☕ Buy me a chai` link in Settings opening `<CHAI_URL>` via `shell.openExternal` (`renderer/index.html`, `renderer/styles.css`, `renderer/app.js`)
+- [x] Add unobtrusive `☕ Buy me a chai` link in Settings opening `https://www.buymeachai.in/faysarukattil` via `shell.openExternal` (`renderer/index.html`, `renderer/styles.css`, `renderer/app.js`)
 
 ### Section 6: Verification
 - [x] Run `npm test` (`all passed`)
@@ -62,17 +60,15 @@ Package **Air Control** for one-click unsigned distribution via GitHub Actions:
 - `renderer/index.html`, `renderer/styles.css`, `renderer/app.js` (added unobtrusive `☕ Buy me a chai` support footer in Live view)
 
 ## 7. Blocked / needs user
-- Replace `<GITHUB_USER>`, `<REPO>`, and `<CHAI_URL>` placeholders before tagging `v1.0.0`.
-- Add `docs/demo.gif` for the README Demo section.
+- Add `docs/demo.gif` for the README Demo section (optional before first release).
 - Make the GitHub repository public and test final `.exe` and `.dmg` installers on real Windows x64 and Apple Silicon hardware.
 
 ## 8. Next steps
-- Replace `<GITHUB_USER>`, `<REPO>`, and `<CHAI_URL>` placeholders across `package.json`, `README.md`, `LICENSE`, `CONTRIBUTING.md`, `.github/FUNDING.yml`, and `renderer/app.js`.
 - Push `main` and tag `v1.0.0` to trigger `.github/workflows/release.yml` on GitHub Actions.
 - Test the generated `Air-Control-Setup.exe` and `Air-Control-mac-arm64.dmg` installers on real Windows x64 and Apple Silicon hardware, and record `docs/demo.gif`.
 
 ## 9. Last updated
-- 2026-11-28 20:57 IST — Stage (f) complete; all checklist items finished and verified.
+- 2026-11-28 21:18 IST — Replaced all repository and Buy Me a Chai placeholders with `FaysArukattil`, `air-control`, and `https://www.buymeachai.in/faysarukattil`.
 
 ## Completion summary
 All packaging, CI/CD release automation, open-source documentation, supporting GitHub files, and optional in-app support link tasks are complete and committed across stages (a)–(f). Local verification passed `npm test`, syntax checks, YAML parsing, and a macOS arm64 `--dir` build with strict ad-hoc signature verification; Windows NSIS building, `.dmg` packaging, and live installer execution remain to be verified on GitHub Actions and real target hardware.

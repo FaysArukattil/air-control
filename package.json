@@ -3,11 +3,11 @@
   "version": "1.0.0",
   "license": "MIT",
   "description": "Control your computer with hand gestures using only a webcam",
-  "author": "<GITHUB_USER>",
-  "homepage": "https://github.com/<GITHUB_USER>/<REPO>",
+  "author": "FaysArukattil",
+  "homepage": "https://github.com/FaysArukattil/air-control",
   "repository": {
     "type": "git",
-    "url": "https://github.com/<GITHUB_USER>/<REPO>.git"
+    "url": "https://github.com/FaysArukattil/air-control.git"
   },
   "main": "main.js",
   "scripts": {
@@ -29,7 +29,7 @@
     "electron-builder": "^25.0.0"
   },
   "build": {
-    "appId": "io.github.<GITHUB_USER>.aircontrol",
+    "appId": "io.github.faysarukattil.aircontrol",
     "productName": "Air Control",
     "afterSign": "scripts/adhoc-sign.js",
     "files": [

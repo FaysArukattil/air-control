@@ -9,14 +9,14 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/<GITHUB_USER>/<REPO>/releases/latest"><img src="https://img.shields.io/github/v/release/<GITHUB_USER>/<REPO>?style=flat-square&color=0a84ff" alt="Latest Release"></a>
-  <a href="https://github.com/<GITHUB_USER>/<REPO>/releases"><img src="https://img.shields.io/github/downloads/<GITHUB_USER>/<REPO>/total?style=flat-square&color=30d158" alt="Downloads"></a>
+  <a href="https://github.com/FaysArukattil/air-control/releases/latest"><img src="https://img.shields.io/github/v/release/FaysArukattil/air-control?style=flat-square&color=0a84ff" alt="Latest Release"></a>
+  <a href="https://github.com/FaysArukattil/air-control/releases"><img src="https://img.shields.io/github/downloads/FaysArukattil/air-control/total?style=flat-square&color=30d158" alt="Downloads"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="MIT License"></a>
   <img src="https://img.shields.io/badge/platforms-Windows%20%7C%20macOS-lightgrey?style=flat-square" alt="Platforms: Windows | macOS">
   <img src="https://img.shields.io/badge/Open%20Source-100%25-brightgreen?style=flat-square" alt="Open Source">
   <img src="https://img.shields.io/badge/processing-100%25%20on--device-0a84ff?style=flat-square" alt="100% on-device">
-  <a href="https://github.com/<GITHUB_USER>/<REPO>/stargazers"><img src="https://img.shields.io/github/stars/<GITHUB_USER>/<REPO>?style=flat-square" alt="GitHub Stars"></a>
-  <a href="<CHAI_URL>"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Chai-%E2%98%95-ff9f0a?style=flat-square" alt="Buy Me a Chai"></a>
+  <a href="https://github.com/FaysArukattil/air-control/stargazers"><img src="https://img.shields.io/github/stars/FaysArukattil/air-control?style=flat-square" alt="GitHub Stars"></a>
+  <a href="https://www.buymeachai.in/faysarukattil"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Chai-%E2%98%95-ff9f0a?style=flat-square" alt="Buy Me a Chai"></a>
 </p>
 
 ---
@@ -33,11 +33,11 @@
 ## Download
 
 <p align="center">
-  <a href="https://github.com/<GITHUB_USER>/<REPO>/releases/latest/download/Air-Control-Setup.exe">
+  <a href="https://github.com/FaysArukattil/air-control/releases/latest/download/Air-Control-Setup.exe">
     <img src="https://img.shields.io/badge/Download%20for%20Windows-0078D6?style=for-the-badge&logo=windows&logoColor=white" alt="Download for Windows">
   </a>
   &nbsp;&nbsp;
-  <a href="https://github.com/<GITHUB_USER>/<REPO>/releases/latest/download/Air-Control-mac-arm64.dmg">
+  <a href="https://github.com/FaysArukattil/air-control/releases/latest/download/Air-Control-mac-arm64.dmg">
     <img src="https://img.shields.io/badge/Download%20for%20Mac-111216?style=for-the-badge&logo=apple&logoColor=white" alt="Download for Mac">
   </a>
 </p>
@@ -50,7 +50,7 @@
   </sub>
   <br>
   <sub>
-    <a href="https://github.com/<GITHUB_USER>/<REPO>/releases">All releases &amp; changelog</a>
+    <a href="https://github.com/FaysArukattil/air-control/releases">All releases &amp; changelog</a>
     &nbsp;·&nbsp;
     Not sure which Mac you have? Open <strong>Apple menu () → About This Mac</strong> — look for <strong>Chip: Apple M...</strong>
   </sub>
@@ -179,7 +179,7 @@ Air Control is **free forever**—no ads, no accounts, no tracking, and no telem
 Air Control is free and open source. If it's useful to you, you can support its development:
 
 <p align="center">
-  <a href="<CHAI_URL>">
+  <a href="https://www.buymeachai.in/faysarukattil">
     <img src="https://img.shields.io/badge/☕_Buy_me_a_chai-FF9F0A?style=for-the-badge" alt="☕ Buy Me a Chai">
   </a>
 </p>
@@ -191,8 +191,8 @@ Starring and sharing the repository also helps a lot!
 ## Run from source (developers)
 
 ```bash
-git clone https://github.com/<GITHUB_USER>/<REPO>.git
-cd <REPO>
+git clone https://github.com/FaysArukattil/air-control.git
+cd air-control
 npm install        # runs postinstall to ensure models/hand_landmarker.task is present
 npm start          # launch Electron app
 npm test           # run gesture-engine unit tests (no camera required)
