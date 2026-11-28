@@ -494,45 +494,71 @@ function renderChallenge() {
     const slideHtml = (item) => `
       <div class="reel-slide">
         <video class="reel-video" src="${item.src}" autoplay muted loop playsinline preload="auto"></video>
-        <div class="reel-overlay"></div>
-        <div class="reel-meta">
-          <div class="reel-user">
-            <span class="reel-avatar" style="background:${item.color}"></span>
-            <span>${item.user}</span>
+        <div class="reel-overlay">
+          <div class="reel-meta">
+            <div class="reel-user">
+              <span class="reel-avatar" style="background:${item.color}"></span>
+              <span>${item.user}</span>
+            </div>
+            <div class="reel-caption">${item.caption}</div>
           </div>
-          <div class="reel-caption">${item.caption}</div>
-        </div>
-        <div class="reel-actions">
-          <div class="reel-act">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
-            <span>${item.likes}</span>
-          </div>
-          <div class="reel-act">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
-            <span>${item.comments}</span>
-          </div>
-          <div class="reel-act">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
-            <span>${item.shares}</span>
+          <div class="reel-actions">
+            <div class="reel-act">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="#ff375f"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
+              <span>${item.likes}</span>
+            </div>
+            <div class="reel-act">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
+              <span>${item.comments}</span>
+            </div>
+            <div class="reel-act">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+              <span>${item.shares}</span>
+            </div>
           </div>
         </div>
       </div>
     `;
+    const reelPill = (id, label, done, isNext) => `
+      <div class="cc-step-pill ${done ? 'done' : ''}" id="${id}">
+        <svg class="cc-step-arrow ${isNext ? 'is-down' : 'is-up'}" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="${isNext ? 'M12 5v14' : 'M12 19V5'}" />
+          <path d="${isNext ? 'm6 13 6 6 6-6' : 'm6 11 6-6 6 6'}" />
+        </svg>
+        <span class="cc-step-text">${label}</span>
+        <span class="cc-step-check" aria-hidden="true">
+          <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="20 6 9 17 4 12" />
+          </svg>
+        </span>
+      </div>
+    `;
     stage.innerHTML = `
-      <div class="reel-layout">
-        <div class="check-chips">
-          <span class="check-chip ${simState.reelNext ? 'done' : ''}" id="chip-reel-next">V-Sign Next ${simState.reelNext ? '✓' : ''}</span>
-          <span class="check-chip ${simState.reelPrev ? 'done' : ''}" id="chip-reel-prev">Rock-Sign Prev ${simState.reelPrev ? '✓' : ''}</span>
-        </div>
+      <div class="reel-pod glass">
         <div class="reel-phone" id="reel-phone">
+          <div class="reel-island" aria-hidden="true"></div>
           <div class="reel-chrome-top">
             <span>Reels</span>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+            <span class="reel-counter" id="sim-reel-counter">${simState.reelIdx + 1}/${N}</span>
           </div>
           <div class="reel-track" id="reel-track">
             ${slideHtml(at(-1))}
             ${slideHtml(at(0))}
             ${slideHtml(at(1))}
+          </div>
+          <div class="reel-home-bar" aria-hidden="true"></div>
+        </div>
+        <div class="reel-panel">
+          <div class="cc-head">
+            <span class="cc-label">Reels Feed</span>
+            <span class="cc-sub">Hold pose briefly</span>
+          </div>
+          <div class="cc-steps">
+            ${reelPill('chip-reel-next', 'V-Sign Next', simState.reelNext, true)}
+            ${reelPill('chip-reel-prev', 'Rock Prev', simState.reelPrev, false)}
+          </div>
+          <div class="reel-hold-track" aria-hidden="true">
+            <div class="reel-hold-fill" id="sim-reel-hold"></div>
           </div>
         </div>
       </div>
@@ -590,8 +616,8 @@ function swipeReel(dir) {
   else simState.reelPrev = true;
 
   const cn = $('chip-reel-next'), cp = $('chip-reel-prev');
-  if (cn) { cn.classList.toggle('done', simState.reelNext); cn.textContent = 'V-Sign Next' + (simState.reelNext ? ' ✓' : ''); }
-  if (cp) { cp.classList.toggle('done', simState.reelPrev); cp.textContent = 'Rock-Sign Prev' + (simState.reelPrev ? ' ✓' : ''); }
+  if (cn) cn.classList.toggle('done', simState.reelNext);
+  if (cp) cp.classList.toggle('done', simState.reelPrev);
 
   track.classList.add('animating');
   track.style.transform = dir === 'next' ? 'translate3d(0, -66.6667%, 0)' : 'translate3d(0, 0%, 0)';
@@ -599,6 +625,8 @@ function swipeReel(dir) {
   setTimeout(() => {
     const N = REEL_ITEMS.length;
     simState.reelIdx = ((simState.reelIdx + (dir === 'next' ? 1 : -1)) % N + N) % N;
+    const ctr = $('sim-reel-counter');
+    if (ctr) ctr.textContent = `${simState.reelIdx + 1}/${N}`;
     track.classList.remove('animating');
     track.style.transform = 'translate3d(0, -33.3333%, 0)';
     if (N === 3 && track.children.length === 3) {
@@ -732,6 +760,18 @@ function updateKnobPoseLive(info, chId) {
   cUp.classList.toggle('is-active', active > 0);
   cDn.classList.toggle('is-active', active < 0);
   if (cap) cap.classList.toggle('is-active', active !== 0);
+}
+
+function updateReelPoseLive(info) {
+  const cn = $('chip-reel-next'), cp = $('chip-reel-prev'), bar = $('sim-reel-hold');
+  const rv = info && info.reel;
+  const active = (info.mode === 'reel' || info.mode === 'reelDone') && rv && rv.pose;
+  if (cn) cn.classList.toggle('is-active', !!(active && rv.kind === 'next'));
+  if (cp) cp.classList.toggle('is-active', !!(active && rv.kind === 'prev'));
+  if (bar) {
+    const pct = active ? Math.round((info.mode === 'reelDone' ? 1 : rv.progress || 0) * 100) : 0;
+    bar.style.width = pct + '%';
+  }
 }
 
 function checkTouchTargets(allowCheck) {
@@ -1090,6 +1130,7 @@ function draw(lm, info) {
     const chId = CHALLENGES[pracIdx].id;
     if (chId === 'clutch') updateClutchDemo(info);
     else if (chId === 'volume' || chId === 'brightness') updateKnobPoseLive(info, chId);
+    else if (chId === 'reels') updateReelPoseLive(info);
   } else if (activeView === 'live') {
     drawLandmarksOn(canvas, ctx, lm, color, info, false);
     $('mode').textContent = label;
