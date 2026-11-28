@@ -990,7 +990,7 @@ function makeEngine() {
 bridge.onCursorSync?.((p) => { if (engine && p) engine.adoptCursor(p.x, p.y); });
 
 bridge.onInit((d) => {
-  screenSize = d.screen; nutOk = d.nutOk;
+  screenSize = d.screen; nutOk = d.nutOk; glStatus = d.gl || '';
   if (engine) engine.screen = screenSize; else makeEngine();
   if (!nutOk) msg('Could not load the native input module (libnut). Run "npm install" again; gestures are visible but will not move the cursor.', true);
   else if (d.platform === 'darwin' && d.accessibilityOk === false) msg('Allow Air Control in System Settings > Privacy & Security > Accessibility if the cursor does not move.');
@@ -1000,7 +1000,8 @@ bridge.onInit((d) => {
 // Which hand-model backend is fastest depends on the machine (GPU delegate on a laptop with hybrid graphics is
 // often SLOWER and stalls the UI thread; on other machines it wins). So instead of guessing, the first run measures
 // both on live camera frames and keeps the faster one. Result is remembered (v2 key: older guesses are ignored).
-const DELEGATE_KEY = 'air-control-delegate-v2';
+const DELEGATE_KEY = 'air-control-delegate-v3';   // v3: Windows measured 40 ms on GPU (7 fps) so older choices are discarded
+const isWinPlatform = /win/i.test(navigator.platform || '');
 const DEBUG_KEY = 'air-control-debug';
 const GPU_TIMEOUT_MS = 3500;
 const TUNE_SKIP = 3;            // frames ignored after a (re)start: warm-up, shader compile
@@ -1052,7 +1053,8 @@ function ensureLandmarker() {
     });
 
     const cached = PERF_DELEGATE ? null : loadDelegate();
-    let chosen = PERF_DELEGATE || (cached === 'CPU' ? 'CPU' : 'GPU');
+    // Windows: CPU (XNNPACK) by default. The GPU backend measured ~40 ms/frame there (software or hybrid-graphics GL).
+    let chosen = PERF_DELEGATE || (cached === 'CPU' || cached === 'GPU' ? cached : (isWinPlatform ? 'CPU' : 'GPU'));
     const tM0 = PERF ? performance.now() : 0;
     if (chosen === 'GPU') {
       try {
@@ -1206,16 +1208,41 @@ window.addEventListener('keydown', (e) => {
     if (!DEBUG) document.title = 'Air Control';
   }
 });
-const stats = { frames: 0, detSum: 0, detMax: 0, t0: 0 };
-function statsTick(detectDt, now) {
+const stats = { frames: 0, detSum: 0, detMax: 0, frameSum: 0, t0: 0, slowSecs: 0, lowFpsSecs: 0 };
+let glStatus = '', downscaled = false, liteMode = false;
+function enableLiteMode() {
+  if (liteMode) return;
+  liteMode = true;
+  const st = document.createElement('style');
+  // fps stayed low: drop the costly visual effects so the machine's time goes to hand tracking
+  st.textContent = '*,*::before,*::after{animation-duration:.001s!important;transition-duration:0s!important;filter:none!important;box-shadow:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;text-shadow:none!important}';
+  document.head.appendChild(st);
+}
+function downscaleCamera() {
+  if (downscaled) return;
+  downscaled = true;
+  try {
+    const tr = video.srcObject && video.srcObject.getVideoTracks()[0];
+    tr && tr.applyConstraints({ width: { ideal: 320 }, height: { ideal: 240 }, frameRate: { ideal: 30 } }).then(() => {
+      const st = tr.getSettings(); camInfo = `cam ${st.width}x${st.height}@${Math.round(st.frameRate || 0)}`;
+    }).catch(() => { });
+  } catch { }
+}
+function statsTick(detectDt, now, frameMs = 0) {
   if (!stats.t0) stats.t0 = now;
-  stats.frames++; stats.detSum += detectDt; stats.detMax = Math.max(stats.detMax, detectDt);
+  stats.frames++; stats.detSum += detectDt; stats.frameSum += frameMs; stats.detMax = Math.max(stats.detMax, detectDt);
   if (now - stats.t0 < 1000) return;
   const fps = Math.round(stats.frames * 1000 / (now - stats.t0));
-  const avg = stats.detSum / stats.frames;
-  window.__air = { fps, detectAvgMs: +avg.toFixed(1), detectMaxMs: +stats.detMax.toFixed(1), delegate: activeDelegate, tuning: !!tune, cam: camInfo };
-  if (DEBUG) document.title = `Air Control · ${fps} fps · ${activeDelegate}${tune ? ' (testing)' : ''} ${avg.toFixed(1)} ms (max ${stats.detMax.toFixed(0)}) · ${camInfo} · ${screenSize.w}x${screenSize.h}`;
-  stats.frames = 0; stats.detSum = 0; stats.detMax = 0; stats.t0 = now;
+  const avg = stats.detSum / stats.frames, frameAvg = stats.frameSum / stats.frames;
+  if (!tune) {
+    stats.slowSecs = avg > 22 ? stats.slowSecs + 1 : 0;
+    if (stats.slowSecs >= 2) downscaleCamera();                 // detection slow: feed it a smaller picture
+    stats.lowFpsSecs = fps < 18 ? stats.lowFpsSecs + 1 : 0;
+    if (stats.lowFpsSecs >= 3) enableLiteMode();
+  }
+  window.__air = { fps, detectAvgMs: +avg.toFixed(1), frameAvgMs: +frameAvg.toFixed(1), gl: glStatus, lite: liteMode, detectMaxMs: +stats.detMax.toFixed(1), delegate: activeDelegate, tuning: !!tune, cam: camInfo };
+  if (DEBUG) document.title = `Air Control · ${fps} fps · ${activeDelegate}${tune ? ' (testing)' : ''} ${avg.toFixed(1)} ms (max ${stats.detMax.toFixed(0)}) · frame ${frameAvg.toFixed(0)} ms · ${camInfo} · ${screenSize.w}x${screenSize.h} · gl:${glStatus || '?'}${liteMode ? ' · lite' : ''}`;
+  stats.frames = 0; stats.detSum = 0; stats.detMax = 0; stats.frameSum = 0; stats.t0 = now;
 }
 
 function processFrame() {
@@ -1225,11 +1252,11 @@ function processFrame() {
   lastDetectTs = now;
   if (PERF && !perfVideoFrame) { perfVideoFrame = true; rPerf('first video frame', `${video.videoWidth}x${video.videoHeight}`); }
   const tD0 = performance.now();
+  const tFrame0 = tD0;
   const res = landmarker.detectForVideo(video, now);
   const tD1 = performance.now();
   const detectDt = tD1 - tD0;
   loopErrors = 0;
-  statsTick(detectDt, tD1);
   if (tune) tuneSample(detectDt);
 
   const lm = res.landmarks && res.landmarks[0] && res.landmarks[0].length === 21 ? res.landmarks[0] : null;
@@ -1247,6 +1274,7 @@ function processFrame() {
   const kt = frameEvents.find((e) => e.type === 'knobTarget');
   if (kt) $('last').textContent = 'Active: ' + kt.target;
   draw(lm, info);
+  statsTick(detectDt, performance.now(), performance.now() - tFrame0);
   if (PERF) {
     const tEnd = performance.now();
     perfFrameCount++;

@@ -165,6 +165,8 @@ All packaging, CI/CD release automation, open-source documentation, supporting G
   - Updated `renderer/gestures.mjs` & `test/gestures.test.mjs` with resolution-independent `refWidth: 1440` scaling (`_sc()`) and `adoptCursor()`.
   - Updated `main.js` (`boostPriority()`, `UseEcoQoSForBackgroundProcess,IntensiveWakeUpThrottling`, `disable-background-timer-throttling`) and `renderer/app.js` (live 14-frame A/B delegate benchmark `air-control-delegate-v2`, `recoverLandmarker()`, 33 ms tracking watchdog when hidden/minimized, `ideal: 60` webcam frameRate).
   - Verified `npm test` (`gestures.test.mjs` + `cursor-driver.test.mjs` — all passed) and live `AIR_PERF=1 AIR_PERF_LIVE=1` (`delegate chosen: GPU (gpu=17.5ms cpu=46.6ms)`).
+- **Follow-up (Updated `air-control-windows-fix.zip`: Windows CPU default + auto-downscale/lite mode)**:
+  - Applied updated `main.js` (`app.getGPUFeatureStatus()` → `gl` in `init` IPC) and `renderer/app.js` (`air-control-delegate-v3` defaulting `win32` to `CPU`, auto-downscale camera to `320×240` if `detectAvgMs > 22 ms` for 2 s, `enableLiteMode()` stripping shadows/filters/animations if `fps < 18` for 3 s, plus `frameAvgMs`/`gl` stats).
 
 ## Phase 3 Next Steps
 1. Bump `"version"` to `"1.0.2"` in `package.json`, commit, push `main`, and tag `v1.0.2`.

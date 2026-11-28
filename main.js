@@ -442,7 +442,9 @@ async function createWindow() {
     const accessibilityOk = process.platform !== 'darwin' || systemPreferences.isTrustedAccessibilityClient(false);
     if (isSmokeTest) console.log(`[smoke] loaded nutOk=${nutOk} screen=${screenSize.w}x${screenSize.h}`);
     if (win && !win.isDestroyed()) {
-      win.webContents.send('init', { screen: screenSize, nutOk, accessibilityOk, platform: process.platform });
+      let gl = '';
+      try { const f = app.getGPUFeatureStatus(); gl = `${f.webgl}/${f.gpu_compositing}`; } catch { }
+      win.webContents.send('init', { screen: screenSize, nutOk, accessibilityOk, platform: process.platform, gl });
     }
     boostPriority();
     setTimeout(boostPriority, 3000);      // renderer / GPU processes may spawn a little later
