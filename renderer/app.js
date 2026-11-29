@@ -80,22 +80,6 @@ function applySettings() {
       reelHoldMs: DEFAULTS.reelHoldMs,
       volumeEnabled: soundOn,
       brightnessEnabled: brightnessOn,
-      ...(!isMacPlatform ? {
-        // Windows low-light webcam landmark jitter makes strict 500ms/0.948/1.28 thresholds hit-or-miss.
-        // Relax slightly on Windows only (macOS keeps exact DEFAULTS).
-        fistEnter: 1.38,
-        volFistMs: 180,
-        thumbFistHoldMs: 280,
-        thumbFistStraight: 0.91,
-        thumbFistExtend: 0.48,
-        thumbFistTilt: 0.76,
-        thumbFistDownTilt: 0.38,
-        shakaExtend: 1.14,
-        shakaCurl: 1.58,
-        thumbExtend: 0.42,
-        thumbStraight: 0.83,
-        thumbTilt: 0.34,
-      } : {}),
     });
   }
   bridge.setPinned(SETTINGS.pin);
@@ -1145,7 +1129,7 @@ function ensureLandmarker() {
     makeLandmarkerFn = (delegate) => vision.HandLandmarker.createFromOptions(fileset, {
       baseOptions: { modelAssetPath: '/models/hand_landmarker.task', delegate },
       runningMode: 'VIDEO', numHands: 1,
-      minHandDetectionConfidence: isMacPlatform ? 0.6 : 0.30, minHandPresenceConfidence: isMacPlatform ? 0.6 : 0.30, minTrackingConfidence: isMacPlatform ? 0.6 : 0.30,
+      minHandDetectionConfidence: isMacPlatform ? 0.6 : 0.30, minHandPresenceConfidence: isMacPlatform ? 0.6 : 0.22, minTrackingConfidence: isMacPlatform ? 0.6 : 0.22,
     });
 
     const glOk = isMacPlatform ? true : probeGL().ok;
@@ -1766,7 +1750,7 @@ function updateWinStats(detectDt, now) {
 
   if (winCam.p95 >= 70 || winEnhancer?.active) winCam.darkSecs = 0;
   if (debugOverlay && activeView === 'live' && $('last')) {
-    $('last').textContent = `v1.0.42 · ${fps} fps (cam ${winCam.camFps}) · ${activeDelegate} ${avg.toFixed(0)}ms · ${expStr} · bri+${winCam.briSteps} · ${enhStr} · L${winCam.p5}/${winCam.rawLuma}/${winCam.p95}`;
+    $('last').textContent = `v1.0.43 · ${fps} fps (cam ${winCam.camFps}) · ${activeDelegate} ${avg.toFixed(0)}ms · ${expStr} · bri+${winCam.briSteps} · ${enhStr} · L${winCam.p5}/${winCam.rawLuma}/${winCam.p95}`;
   } else if (winCam.p95 < 70 && (!winEnhancer?.active || (winCam.p95 - winCam.p5) < 2) && ++winCam.darkSecs >= 4 && activeView === 'live' && $('last')) {
     $('last').textContent = 'Camera image is very dark. Turn on a light or face a window.';
   } else if (winStats.lowSecs >= 4 && activeView === 'live' && $('last')) {
