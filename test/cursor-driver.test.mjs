@@ -136,5 +136,23 @@ function rig(opts = {}) {
   ok(writes.length === 2, 'works even if getMousePos throws (sharing check just turns itself off)');
 }
 
+// 10. win32 async SendInput: GetCursorPos still returning the pre-move position briefly does not lock out hand moves
+{
+  const os = { x: 100, y: 100 };
+  let t = 1000, resyncs = 0;
+  const writes = [];
+  const d = new CursorDriver({
+    libnut: {
+      moveMouse(x, y) { writes.push([x, y]); }, // simulates SendInput queuing async while os stays stale for a few ms
+      getMousePos() { return { x: os.x, y: os.y }; },
+    },
+    platform: 'win32', glide: false, now: () => t, onResync: () => { resyncs++; },
+  });
+  d.moveTo(100, 100);
+  t += 10; d.moveTo(140, 100);             // os is still (100,100) right after SendInput
+  t += 10; os.x = 140; d.moveTo(180, 100);  // SendInput caught up; hand moves again
+  ok(resyncs === 0 && d.extUntil === 0 && writes.length === 3, 'win32 async SendInput lag does not trigger false trackpad lockout');
+}
+
 console.log(failed ? `\n${failed} FAILED` : '\nall passed');
 process.exit(failed ? 1 : 0);

@@ -1013,20 +1013,21 @@ bridge.onInit((d) => {
 // Which hand-model backend is fastest depends on the machine (GPU delegate on a laptop with hybrid graphics is
 // often SLOWER and stalls the UI thread; on other machines it wins). So instead of guessing, the first run measures
 // both on live camera frames and keeps the faster one. Result is remembered (v2 key: older guesses are ignored).
-const DELEGATE_KEY = 'air-control-delegate-v3';   // v3: Windows measured 40 ms on GPU (7 fps) so older choices are discarded
+const DELEGATE_KEY = 'air-control-delegate-v4';   // v4: re-evaluates CPU vs GPU cleanly on Windows + MediaStreamTrackProcessor
 const isWinPlatform = /win/i.test(navigator.platform || '');
 const DEBUG_KEY = 'air-control-debug';
 const GPU_TIMEOUT_MS = 3500;
 const TUNE_SKIP = 3;            // frames ignored after a (re)start: warm-up, shader compile
 const TUNE_N = 14;              // timed frames per backend
 const GPU_OBVIOUS_WIN_MS = 7;   // GPU this fast: nothing can beat it, skip the comparison
+const CPU_OBVIOUS_WIN_MS = 16;  // CPU <= 16ms (~60fps cap) on Windows: skip GPU trial
 let perfVideoFrame = false, perfLandmark = false, perfMoved = false;
 let perfFrameCount = 0, perfDetectSum = 0, perfTotalSum = 0;
 let lastDetectTs = 0;
 let landmarkerPromise = null;
 let activeDelegate = 'GPU';
 let makeLandmarkerFn = null;
-let tune = null;                // null = not measuring, else { phase: 'gpu' | 'building' | 'cpu', skip, samples, gpuMs, gpuLm }
+let tune = null;                // null = not measuring, else { phase: 'gpu' | 'building' | 'cpu', skip, samples, gpuMs, cpuMs, gpuLm, cpuLm }
 let camInfo = '';
 
 const median = (a) => { const b = [...a].sort((x, y) => x - y); return b[b.length >> 1]; };
@@ -1081,8 +1082,10 @@ function ensureLandmarker() {
       landmarker = await makeLandmarkerFn('CPU');
     }
     activeDelegate = chosen;
-    // First run on this machine and the GPU backend came up: time it, then time the CPU backend, keep the faster.
-    if (!PERF_DELEGATE && !cached && chosen === 'GPU') tune = { phase: 'gpu', skip: TUNE_SKIP, samples: [], gpuMs: 0, gpuLm: null };
+    // First run on this machine: benchmark the starting backend, and compare against the alternative if not already fast enough.
+    if (!PERF_DELEGATE && !cached) {
+      tune = { phase: chosen === 'GPU' ? 'gpu' : 'cpu', first: chosen, skip: TUNE_SKIP, samples: [], gpuMs: 0, cpuMs: 0, gpuLm: null, cpuLm: null };
+    }
     if (PERF) rPerf('model created', `delegate=${chosen}, dt=${Math.round(performance.now() - tM0)}ms`);
     warmupLandmarker(landmarker);
     window.DrawingUtils = vision.DrawingUtils; window.HandLandmarkerClass = vision.HandLandmarker;
@@ -1100,40 +1103,60 @@ function tuneSample(dt) {
   const ms = median(tune.samples);
   if (tune.phase === 'gpu') {
     tune.gpuMs = ms;
-    if (ms <= GPU_OBVIOUS_WIN_MS) { saveDelegate('GPU'); tune = null; return; }
-    tune.phase = 'building';
-    startCpuTrial();
+    if (tune.first === 'GPU') {
+      if (ms <= GPU_OBVIOUS_WIN_MS) { saveDelegate('GPU'); tune = null; return; }
+      tune.phase = 'building';
+      startAltTrial('CPU');
+    } else {
+      finishTune();
+    }
   } else {
-    finishTune(ms);
+    tune.cpuMs = ms;
+    if (tune.first === 'CPU') {
+      if (ms <= CPU_OBVIOUS_WIN_MS) { saveDelegate('CPU'); tune = null; return; }
+      tune.phase = 'building';
+      startAltTrial('GPU');
+    } else {
+      finishTune();
+    }
   }
 }
 
-async function startCpuTrial() {
+async function startAltTrial(nextDelegate) {
   const t = tune;
   try {
-    const cpuLm = await makeLandmarkerFn('CPU');
-    warmupLandmarker(cpuLm);
-    t.gpuLm = landmarker;
-    landmarker = cpuLm;
-    activeDelegate = 'CPU';
-    t.phase = 'cpu'; t.skip = TUNE_SKIP; t.samples = [];
+    const altLm = nextDelegate === 'GPU'
+      ? await withTimeout(makeLandmarkerFn('GPU'), GPU_TIMEOUT_MS)
+      : await makeLandmarkerFn('CPU');
+    warmupLandmarker(altLm);
+    if (nextDelegate === 'CPU') t.gpuLm = landmarker;
+    else t.cpuLm = landmarker;
+    landmarker = altLm;
+    activeDelegate = nextDelegate;
+    t.phase = nextDelegate.toLowerCase(); t.skip = TUNE_SKIP; t.samples = [];
   } catch {
-    saveDelegate('GPU'); tune = null;            // CPU backend unavailable: stay on GPU
+    saveDelegate(activeDelegate); tune = null;    // alternative backend unavailable: stay on current
   }
 }
 
-function finishTune(cpuMs) {
+function finishTune() {
   const t = tune; tune = null;
-  const gpuWins = t.gpuLm && t.gpuMs < cpuMs * 0.85;   // GPU must be clearly faster: it has more variance and stalls the UI thread
-  if (gpuWins) {
-    const cpuLm = landmarker;
-    landmarker = t.gpuLm; activeDelegate = 'GPU';
-    try { cpuLm?.close?.(); } catch { }
+  const gpuWins = t.gpuMs > 0 && t.gpuMs < t.cpuMs * 0.85; // GPU must be clearly faster: it has more variance
+  const want = gpuWins ? 'GPU' : 'CPU';
+  if (activeDelegate !== want) {
+    const keepLm = want === 'GPU' ? t.gpuLm : t.cpuLm;
+    const dropLm = landmarker;
+    if (keepLm) {
+      landmarker = keepLm; activeDelegate = want;
+      try { dropLm?.close?.(); } catch { }
+    }
   } else {
-    try { t.gpuLm?.close?.(); } catch { }
+    const dropLm = want === 'GPU' ? t.cpuLm : t.gpuLm;
+    try { dropLm?.close?.(); } catch { }
   }
+  if (activeDelegate === 'GPU') { pathMode = 'video'; pathDecided = false; }
   saveDelegate(activeDelegate);
-  if (PERF) rPerf('delegate chosen', `${activeDelegate} (gpu=${t.gpuMs.toFixed(1)}ms cpu=${cpuMs.toFixed(1)}ms)`);
+  if (PERF) rPerf('delegate chosen', `${activeDelegate} (gpu=${t.gpuMs.toFixed(1)}ms cpu=${t.cpuMs.toFixed(1)}ms)`);
 }
 
 // A backend that starts throwing (GPU context lost after a driver reset / GPU switch on a hybrid-graphics laptop)
@@ -1165,14 +1188,32 @@ function ensureTracker() {
     msg('Starting camera and model…');
     const camTask = (async () => {
       const tC0 = PERF ? performance.now() : 0;
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: isWinPlatform ? 30 : 60 } },
-        audio: false,
-      });
+      let stream;
+      if (isWinPlatform) {
+        try {
+          // Nudge Windows MediaFoundation to select 30fps MJPEG over slow uncompressed / low-fps modes.
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30, min: 15 } },
+            audio: false,
+          });
+        } catch {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } },
+            audio: false,
+          });
+        }
+      } else {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 60 } },
+          audio: false,
+        });
+      }
       video.srcObject = stream;
       try {
-        const st = stream.getVideoTracks()[0].getSettings();
+        const track = stream.getVideoTracks()[0];
+        const st = track.getSettings();
         camInfo = `cam ${st.width}x${st.height}@${Math.round(st.frameRate || 0)}`;
+        startTrackPump(track);
       } catch { }
       await video.play();
       if (PERF) rPerf('camera stream started', `dt=${Math.round(performance.now() - tC0)}ms`);
@@ -1222,7 +1263,8 @@ window.addEventListener('keydown', (e) => {
 // ---- how frames reach the model ----
 // Handing a <video> or <canvas> element to MediaPipe makes it upload the frame to a WebGL texture and call
 // gl.readPixels when running on CPU, which stalls hybrid-graphics Windows laptops. Passing raw ImageData skips
-// WebGL upload/readback completely on CPU. On first run we alternate 'video' vs 'imagedata' and keep the faster.
+// WebGL upload/readback completely on CPU. Reading raw VideoFrames via MediaStreamTrackProcessor bypasses DOM
+// <video> compositing/occlusion stalls (especially when #video is hidden in Practice mode or behind other apps).
 const PATH_KEY = 'air-control-path-v2';
 const probeCanvas = document.createElement('canvas');
 const probeCtx = probeCanvas.getContext('2d', { willReadFrequently: true, alpha: false });
@@ -1236,15 +1278,58 @@ function runCpuProbe() {                       // fixed amount of plain JS work:
 }
 try { navigator.getBattery && navigator.getBattery().then((b) => { batInfo = b.charging ? 'plugged in' : `on battery ${Math.round(b.level * 100)}%`; }); } catch { }
 
-function pickSource() {
-  let kind = pathMode;
-  if (pathBench) kind = pathBench.i % 2 === 0 ? 'video' : 'imagedata';
+let usingTrackPump = false, latestRawFrame = null, camFrames = 0, lastCamFps = 0, tickScheduled = false;
+function scheduleTrackTick() {
+  if (!loopStarted || tickScheduled) return;
+  tickScheduled = true;
+  setTimeout(() => {
+    tickScheduled = false;
+    tick();
+    if (latestRawFrame) scheduleTrackTick();
+  }, 0);
+}
+function startTrackPump(track) {
+  if (!track || typeof window.MediaStreamTrackProcessor !== 'function') return false;
+  try {
+    const proc = new MediaStreamTrackProcessor({ track });
+    const reader = proc.readable.getReader();
+    usingTrackPump = true;
+    (async () => {
+      while (true) {
+        const { value: frame, done } = await reader.read();
+        if (done || !frame) break;
+        camFrames++;
+        if (latestRawFrame) latestRawFrame.close();
+        latestRawFrame = frame;
+        scheduleTrackTick();
+      }
+    })().catch(() => { usingTrackPump = false; });
+    return true;
+  } catch {
+    usingTrackPump = false;
+    return false;
+  }
+}
+
+function pickSource(rawFrame) {
+  let kind = (tune && tune.phase === 'gpu') ? 'video' : pathMode;
+  if (pathBench && !tune) kind = pathBench.i % 2 === 0 ? 'video' : 'imagedata';
   if (kind === 'imagedata') {
-    const ar = (video.videoWidth / video.videoHeight) || 4 / 3;
+    const srcEl = rawFrame || video;
+    const vw = rawFrame ? (rawFrame.displayWidth || rawFrame.codedWidth) : video.videoWidth;
+    const vh = rawFrame ? (rawFrame.displayHeight || rawFrame.codedHeight) : video.videoHeight;
+    const ar = (vw && vh ? vw / vh : 4 / 3);
     const w = 256, h = Math.max(1, Math.round(w / ar));
     if (probeCanvas.width !== w || probeCanvas.height !== h) { probeCanvas.width = w; probeCanvas.height = h; }
-    probeCtx.drawImage(video, 0, 0, w, h);
+    probeCtx.drawImage(srcEl, 0, 0, w, h);
     return { kind, el: probeCtx.getImageData(0, 0, w, h) };
+  }
+  if (rawFrame && (document.hidden || activeView !== 'live')) {
+    const vw = rawFrame.displayWidth || rawFrame.codedWidth || 640;
+    const vh = rawFrame.displayHeight || rawFrame.codedHeight || 480;
+    if (probeCanvas.width !== vw || probeCanvas.height !== vh) { probeCanvas.width = vw; probeCanvas.height = vh; }
+    probeCtx.drawImage(rawFrame, 0, 0, vw, vh);
+    return { kind: 'video', el: probeCanvas };
   }
   return { kind: 'video', el: video };
 }
@@ -1292,8 +1377,8 @@ function renderDebug(fps, avg, frameAvg) {
   }
   dbgEl.style.display = 'block';
   dbgEl.textContent =
-    `${fps} fps   model ${avg.toFixed(1)} ms (max ${stats.detMax.toFixed(0)})   frame ${frameAvg.toFixed(1)} ms\n` +
-    `backend ${activeDelegate}${tune ? ' (testing)' : ''}   input ${pathBench ? 'testing...' : pathMode}   ${camInfo}\n` +
+    `${fps} fps (cam ${lastCamFps || '?'} fps)   model ${avg.toFixed(1)} ms (max ${stats.detMax.toFixed(0)})   frame ${frameAvg.toFixed(1)} ms\n` +
+    `backend ${activeDelegate}${tune ? ' (testing)' : ''}   input ${pathBench ? 'testing...' : pathMode}   ${camInfo}   ${usingTrackPump ? 'track' : 'rvfc'}\n` +
     `screen ${screenSize.w}x${screenSize.h}   gl ${glStatus || '?'}${liteMode ? '   lite' : ''}\n` +
     `cpu probe ${cpuProbeMs.toFixed(0)} ms   ${batInfo || 'power ?'}\n` +
     (benchInfo ? `bench: ${benchInfo}` : '');
@@ -1302,63 +1387,85 @@ function statsTick(detectDt, now, frameMs = 0) {
   if (!stats.t0) stats.t0 = now;
   stats.frames++; stats.detSum += detectDt; stats.frameSum += frameMs; stats.detMax = Math.max(stats.detMax, detectDt);
   if (now - stats.t0 < 1000) return;
-  const fps = Math.round(stats.frames * 1000 / (now - stats.t0));
+  const elapsed = now - stats.t0;
+  const fps = Math.round(stats.frames * 1000 / elapsed);
+  lastCamFps = usingTrackPump ? Math.round(camFrames * 1000 / elapsed) : fps;
+  camFrames = 0;
   const avg = stats.detSum / stats.frames, frameAvg = stats.frameSum / stats.frames;
   if (!tune) {
     stats.slowSecs = avg > 22 ? stats.slowSecs + 1 : 0;
     if (stats.slowSecs >= 2) downscaleCamera();                 // detection slow: feed it a smaller picture
     stats.lowFpsSecs = fps < 18 ? stats.lowFpsSecs + 1 : 0;
     if (stats.lowFpsSecs >= 3) enableLiteMode();
+    if (stats.lowFpsSecs >= 4 && activeView === 'live' && !$('last').textContent) {
+      $('last').textContent = usingTrackPump && lastCamFps < 15
+        ? `Low cam FPS (${lastCamFps} fps) · Ctrl+Shift+D`
+        : `${fps} fps (${activeDelegate} ${avg.toFixed(0)}ms) · Ctrl+Shift+D`;
+    }
   }
-  window.__air = { path: pathMode, bench: benchInfo, cpuProbeMs: +cpuProbeMs.toFixed(1), battery: batInfo, fps, detectAvgMs: +avg.toFixed(1), frameAvgMs: +frameAvg.toFixed(1), gl: glStatus, lite: liteMode, detectMaxMs: +stats.detMax.toFixed(1), delegate: activeDelegate, tuning: !!tune, cam: camInfo };
+  window.__air = { path: pathMode, pump: usingTrackPump ? 'track' : 'rvfc', camFps: lastCamFps, bench: benchInfo, cpuProbeMs: +cpuProbeMs.toFixed(1), battery: batInfo, fps, detectAvgMs: +avg.toFixed(1), frameAvgMs: +frameAvg.toFixed(1), gl: glStatus, lite: liteMode, detectMaxMs: +stats.detMax.toFixed(1), delegate: activeDelegate, tuning: !!tune, cam: camInfo };
   renderDebug(fps, avg, frameAvg);
   stats.frames = 0; stats.detSum = 0; stats.detMax = 0; stats.frameSum = 0; stats.t0 = now;
 }
 
 function processFrame() {
-  if (!(video.readyState >= 2 && video.currentTime !== lastVideoTime)) return;
-  lastVideoTime = video.currentTime;
-  const now = Math.max(lastDetectTs + 1, performance.now());
-  lastDetectTs = now;
-  if (PERF && !perfVideoFrame) { perfVideoFrame = true; rPerf('first video frame', `${video.videoWidth}x${video.videoHeight}`); }
-  const tD0 = performance.now();
-  const tFrame0 = tD0;
-  const src = pickSource();
-  const res = landmarker.detectForVideo(src.el, now);
-  const tD1 = performance.now();
-  const detectDt = tD1 - tD0;
-  pathRecord(src.kind, detectDt);
-  framesSeen++;
-  if (framesSeen === 6) runCpuProbe();
-  // slow machine (any OS) or Windows: measure which input path is faster, once
-  if (!pathDecided && !pathBench && !tune && !recovering && framesSeen > 12 && (isWinPlatform || detectDt > 20)) pathBench = { i: 0, skip: 2, v: [], c: [] };
-  loopErrors = 0;
-  if (tune) tuneSample(detectDt);
-
-  const lm = res.landmarks && res.landmarks[0] && res.landmarks[0].length === 21 ? res.landmarks[0] : null;
-  if (!firstResultReady) {
-    firstResultReady = true;
-    if (nutOk) msg('Ready. Open palm steers cursor, fist pauses, pinch clicks, V/Rock scrolls, thumb poses adjust volume & brightness.');
-    scheduleIdlePreload();
+  let rawFrame = null;
+  if (usingTrackPump) {
+    if (!latestRawFrame) return;
+    rawFrame = latestRawFrame;
+    latestRawFrame = null;
+  } else {
+    if (!(video.readyState >= 2 && video.currentTime !== lastVideoTime)) return;
+    lastVideoTime = video.currentTime;
   }
-  if (PERF && !perfLandmark) { perfLandmark = true; rPerf('first landmark result', `detectDt=${Math.round(detectDt)}ms, hand=${!!lm}`); }
-  const aspect = video.videoWidth / video.videoHeight;
-  frameEvents = [];
-  const info = engine.update(lm, now, aspect);
-  const rv = frameEvents.find((e) => e.type === 'reel');
-  if (rv) { lastReelText = (rv.dir === 'next' ? 'Next' : 'Prev') + ' · ' + new Date().toLocaleTimeString(); $('last').textContent = 'Reel: ' + lastReelText; }
-  const kt = frameEvents.find((e) => e.type === 'knobTarget');
-  if (kt) $('last').textContent = 'Active: ' + kt.target;
-  draw(lm, info);
-  statsTick(detectDt, performance.now(), performance.now() - tFrame0);
-  if (PERF) {
-    const tEnd = performance.now();
-    perfFrameCount++;
-    perfDetectSum += detectDt;
-    perfTotalSum += (tEnd - tD0);
-    if (perfFrameCount === 30) {
-      rPerf('steady-state 30 frames', `avgDetect=${(perfDetectSum / 30).toFixed(2)}ms, avgFrame=${(perfTotalSum / 30).toFixed(2)}ms`);
+  try {
+    const vw = rawFrame ? (rawFrame.displayWidth || rawFrame.codedWidth) : video.videoWidth;
+    const vh = rawFrame ? (rawFrame.displayHeight || rawFrame.codedHeight) : video.videoHeight;
+    if (!vw || !vh) return;
+    const now = Math.max(lastDetectTs + 1, performance.now());
+    lastDetectTs = now;
+    if (PERF && !perfVideoFrame) { perfVideoFrame = true; rPerf('first video frame', `${vw}x${vh}`); }
+    const tD0 = performance.now();
+    const tFrame0 = tD0;
+    const src = pickSource(rawFrame);
+    const res = landmarker.detectForVideo(src.el, now);
+    const tD1 = performance.now();
+    const detectDt = tD1 - tD0;
+    pathRecord(src.kind, detectDt);
+    framesSeen++;
+    if (framesSeen === 6) runCpuProbe();
+    // slow machine (any OS) or Windows: measure which input path is faster, once
+    if (!pathDecided && !pathBench && !tune && !recovering && framesSeen > 12 && (isWinPlatform || detectDt > 20)) pathBench = { i: 0, skip: 2, v: [], c: [] };
+    loopErrors = 0;
+    if (tune) tuneSample(detectDt);
+
+    const lm = res.landmarks && res.landmarks[0] && res.landmarks[0].length === 21 ? res.landmarks[0] : null;
+    if (!firstResultReady) {
+      firstResultReady = true;
+      if (nutOk) msg('Ready. Open palm steers cursor, fist pauses, pinch clicks, V/Rock scrolls, thumb poses adjust volume & brightness.');
+      scheduleIdlePreload();
     }
+    if (PERF && !perfLandmark) { perfLandmark = true; rPerf('first landmark result', `detectDt=${Math.round(detectDt)}ms, hand=${!!lm}`); }
+    const aspect = vw / vh;
+    frameEvents = [];
+    const info = engine.update(lm, now, aspect);
+    const rv = frameEvents.find((e) => e.type === 'reel');
+    if (rv) { lastReelText = (rv.dir === 'next' ? 'Next' : 'Prev') + ' · ' + new Date().toLocaleTimeString(); $('last').textContent = 'Reel: ' + lastReelText; }
+    const kt = frameEvents.find((e) => e.type === 'knobTarget');
+    if (kt) $('last').textContent = 'Active: ' + kt.target;
+    draw(lm, info, rawFrame);
+    statsTick(detectDt, performance.now(), performance.now() - tFrame0);
+    if (PERF) {
+      const tEnd = performance.now();
+      perfFrameCount++;
+      perfDetectSum += detectDt;
+      perfTotalSum += (tEnd - tD0);
+      if (perfFrameCount === 30) {
+        rPerf('steady-state 30 frames', `avgDetect=${(perfDetectSum / 30).toFixed(2)}ms, avgFrame=${(perfTotalSum / 30).toFixed(2)}ms`);
+      }
+    }
+  } finally {
+    if (rawFrame) rawFrame.close();
   }
 }
 
@@ -1378,15 +1485,19 @@ let loopStarted = false;
 function loop() {
   if (loopStarted) return;
   loopStarted = true;
+  if (usingTrackPump) {
+    scheduleTrackTick();
+    setInterval(() => { if (!tickScheduled && latestRawFrame) scheduleTrackTick(); }, 16);
+    return;
+  }
   const next = video.requestVideoFrameCallback
     ? (cb) => video.requestVideoFrameCallback(cb)
     : (cb) => requestAnimationFrame(cb);
   const onFrame = () => { tick(); next(onFrame); };
   next(onFrame);
   // Watchdog. Video-frame callbacks stop when Windows decides the window is hidden / minimised / not being
-  // painted, while the camera itself keeps running. A plain timer keeps hand control alive in that case.
-  // processFrame() ignores frames it has already handled, so this never double-processes.
-  setInterval(() => { if (performance.now() - lastLoopAt > 100) tick(); }, 33);
+  // painted, while the camera itself keeps running. Keep polling at ~60Hz when rVFC misses a >36ms beat.
+  setInterval(() => { if (performance.now() - lastLoopAt > 36) tick(); }, 16);
 }
 
 const FINGER_TIPS = [4, 8, 12, 16, 20];
@@ -1399,12 +1510,14 @@ const HAND_BONES = [
   [13, 17], [0, 17], [17, 18], [18, 19], [19, 20],
 ];
 
-function drawLandmarksOn(targetCanvas, targetCtx, lm, color, info, drawVideoBg = false) {
-  const vw = video.videoWidth, vh = video.videoHeight;
+function drawLandmarksOn(targetCanvas, targetCtx, lm, color, info, drawVideoBg = false, bgFrame = null) {
+  const srcBg = bgFrame || video;
+  const vw = bgFrame ? (bgFrame.displayWidth || bgFrame.codedWidth) : video.videoWidth;
+  const vh = bgFrame ? (bgFrame.displayHeight || bgFrame.codedHeight) : video.videoHeight;
   if (!vw || !vh) return;
   if (targetCanvas.width !== vw || targetCanvas.height !== vh) { targetCanvas.width = vw; targetCanvas.height = vh; }
   targetCtx.clearRect(0, 0, vw, vh);
-  if (drawVideoBg) targetCtx.drawImage(video, 0, 0, vw, vh);
+  if (drawVideoBg) targetCtx.drawImage(srcBg, 0, 0, vw, vh);
   if (!lm) return;
 
   // Batched skeleton connectors (1 stroke instead of 21 separate Canvas calls)
@@ -1480,7 +1593,7 @@ function updateClutchDemo(info) {
 
 let lastReeling = null, lastProgWidth = '', lastModeLabel = '', lastModeColor = '', lastPipMode = '', lastPipColor = '';
 
-function draw(lm, info) {
+function draw(lm, info, rawFrame = null) {
   if (document.hidden) return;
   const color = MODE_COLOR[info.mode] || '#30d158';
   const pb = $('prog-bar'), rv = info.reel;
@@ -1504,7 +1617,7 @@ function draw(lm, info) {
   }
 
   if (activeView === 'practice') {
-    drawLandmarksOn(pipCanvas, pipCtx, lm, color, info, true);
+    drawLandmarksOn(pipCanvas, pipCtx, lm, color, info, true, rawFrame);
     if (label !== lastPipMode) { lastPipMode = label; $('pip-mode').textContent = label; }
     if (color !== lastPipColor) { lastPipColor = color; $('pip-mode').style.color = color; }
     const chId = CHALLENGES[pracIdx].id;

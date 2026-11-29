@@ -35,6 +35,7 @@ class CursorDriver {
     this.target = null;     // newest position requested by the hand
     this.lastInt = null;    // last integer position written to the OS
     this.osAfter = null;    // OS-reported pointer position right after our last write
+    this.osBefore = null;   // previous OS position before an async win32 SendInput completes
     this.timer = null;
     this.lastT = 0;
     this.lastMoveAt = -1e9;
@@ -42,6 +43,7 @@ class CursorDriver {
     this.extPos = null;
     this.settleUntil = 0;   // right after a re-sync, ignore hand moves that were computed before the engine heard about it
     this.settleMs = o.settleMs ?? 120;
+    this.writeGraceUntil = 0; // win32 SendInput is async: p may still equal osBefore briefly
   }
 
   _os() {
@@ -55,7 +57,18 @@ class CursorDriver {
     // macOS needs a *dragged* event while the button is held; Windows SendInput handles that natively.
     if (this.platform === 'darwin' && this.isDown() && this.libnut.dragMouse) this.libnut.dragMouse(ix, iy);
     else this.libnut.moveMouse(ix, iy);
-    if (this.detectExternal) { const p = this._os(); if (p) this.osAfter = { x: p.x, y: p.y }; }
+    if (this.detectExternal) {
+      if (this.platform === 'win32') {
+        // SendInput on Windows queues asynchronously: store both previous and target positions so
+        // GetCursorPos() still reading the pre-SendInput spot briefly isn't mistaken for a physical mouse.
+        this.osBefore = this.osAfter ? { x: this.osAfter.x, y: this.osAfter.y } : null;
+        this.osAfter = { x: ix, y: iy };
+        this.writeGraceUntil = this.now() + 30;
+      } else {
+        const p = this._os();
+        if (p) this.osAfter = { x: p.x, y: p.y };
+      }
+    }
   }
 
   _adopt(p) {
@@ -87,6 +100,8 @@ class CursorDriver {
     const p = this._os();
     if (!p) return false;
     if (Math.abs(p.x - this.osAfter.x) <= EXT_PX && Math.abs(p.y - this.osAfter.y) <= EXT_PX) return false;
+    if (now < this.writeGraceUntil && this.osBefore &&
+      Math.abs(p.x - this.osBefore.x) <= EXT_PX && Math.abs(p.y - this.osBefore.y) <= EXT_PX) return false;
     if (now - this.lastMoveAt > IDLE_REBASE_MS) { this._adopt(p); return false; }   // hand was away: nothing to fight
     this.extUntil = now + this.extHold; this.extPos = p;
     this.target = null; this._stopTimer();

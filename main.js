@@ -428,7 +428,8 @@ async function createWindow() {
       contextIsolation: true, nodeIntegration: false, backgroundThrottling: false,
     },
   });
-  win.setAlwaysOnTop(true, 'floating');
+  win.setAlwaysOnTop(true, process.platform === 'darwin' ? 'floating' : 'normal');
+  win.webContents.setBackgroundThrottling(false);
   win.setMenuBarVisibility(false);
   if (process.platform === 'win32') win.removeMenu();
   perfMark('window created');
@@ -479,7 +480,7 @@ ipcMain.handle('save-log', async (_e, name, text) => {
   fs.writeFileSync(r.filePath, text);
   return r.filePath;
 });
-ipcMain.on('pin', (_e, v) => win && win.setAlwaysOnTop(!!v, 'floating'));
+ipcMain.on('pin', (_e, v) => win && win.setAlwaysOnTop(!!v, process.platform === 'darwin' ? 'floating' : 'normal'));
 ipcMain.on('open-external', (_e, url) => { if (typeof url === 'string' && /^https:\/\//.test(url)) shell.openExternal(url); });
 ipcMain.on('tracking-active', (_e, active) => {
   if (active && powerBlockerId === null) powerBlockerId = powerSaveBlocker.start('prevent-app-suspension');
@@ -492,6 +493,8 @@ app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
 app.commandLine.appendSwitch('disable-background-timer-throttling');
 if (process.platform === 'win32') {
+  app.commandLine.appendSwitch('enable-gpu-rasterization');
+  app.commandLine.appendSwitch('ignore-gpu-blocklist');
   // NOTE: appendSwitch('disable-features', ...) REPLACES any earlier value, so every feature goes in ONE list.
   //  CalculateNativeWinOcclusion      stops Windows from deciding the window is "hidden" and pausing video frames
   //  UseEcoQoSForBackgroundProcess    stops Chromium putting the renderer on slow efficiency cores when unfocused
