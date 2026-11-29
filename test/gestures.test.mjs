@@ -295,6 +295,21 @@ for (const f of ['middle', 'ring']) {
   ok(types(r.events) === '', 'clutch never presses anything');
 }
 
+// 19b. Fist clutch -> reposition lower with brief hand loss (>200ms) -> cursor stays where it was, does not jump to bottom
+{
+  const r = run();
+  r.wait(400, hand({ cx: 0.5, cy: 0.58 }));
+  const hold = last(r.events, 'move');
+  r.wait(150, hand({ cx: 0.5, cy: 0.58, fist: true }));
+  r.wait(350, null); // hand drops tracking while lowering to a comfortable position
+  const lowPos = { cx: 0.5, cy: 0.72 };
+  r.wait(250, hand(lowPos));
+  const after = last(r.events, 'move');
+  ok(Math.hypot(after.x - hold.x, after.y - hold.y) < 15, 'clutch + hand loss while lowering: cursor stays where it was (no jump to bottom)');
+  r.wait(400, hand({ cx: 0.5, cy: 0.65 })); // move up slightly from the lower comfortable position
+  ok(last(r.events, 'move').y < hold.y - 80, 'moving up from lower position continues upward from previous cursor position');
+}
+
 // 20. Fist with thumb resting on curled index does not press
 {
   const r = run();

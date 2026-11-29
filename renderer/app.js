@@ -10,7 +10,7 @@ const msg = (text, err = false) => { $('msg').textContent = text; $('msg').class
 
 const bridge = window.air || { send() { }, setPinned() { }, setReelMode() { }, openExternal() { }, perf() { }, saveLog: async () => null, onInit() { } };
 const urlSearch = new URLSearchParams(location.search);
-const APP_VERSION = '1.0.49';
+const APP_VERSION = '1.0.50';
 const isMacPlatform = /mac/i.test(navigator.platform || navigator.userAgent || '');
 const WIN_QUALITY_MODE = !isMacPlatform && urlSearch.get('quality') === '1'; // opt-in; default=false → old pipeline runs
 const WIN_LOW_CONF = !isMacPlatform && urlSearch.get('conf') === 'low'; // low-conf mode (only relevant when ?quality=1)

@@ -194,6 +194,7 @@ export class GestureEngine {
     this.screen = screen;            // {w, h} in OS screen coordinates
     this.o = { ...DEFAULTS, ...opts };
     this.debug = false;
+    this.reacquireCf = null;
     this._reset();
     this.lost = true;
     this.lastSeen = -1e9;
@@ -252,6 +253,7 @@ export class GestureEngine {
   _lostHand() {
     if (this.lost) return;
     if (this.kind === 'left') this.emit({ type: 'up' });   // never leave the button stuck down
+    if (this.cf) this.reacquireCf = { x: this.cf.x, y: this.cf.y };
     this._reset();
     this.lost = true;
   }
@@ -386,6 +388,11 @@ export class GestureEngine {
       x: this.fx.filter(nx * this.screen.w, ts),
       y: this.fy.filter(ny * this.screen.h, ts),
     };
+    if (this.reacquireCf && !this.cf) {
+      this.cf = this.reacquireCf;
+      this.reacquireCf = null;
+      this._rebase();
+    }
 
     const dpx = this.lastPos ? this.pos.x - this.lastPos.x : 0;
     const dpy = this.lastPos ? this.pos.y - this.lastPos.y : 0;
