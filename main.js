@@ -492,7 +492,7 @@ public class WinCamFix {
   }
 
   public static string UnlockAll() {
-    var cat = new Guid("860BB310-5D01-11d0-BD3B-00A0C911860B");
+    var cat = new Guid("860BB310-5D01-11d0-BD3B-00A0C911CE86");
     var iidFilter = new Guid("56a86895-0ad4-11ce-b03a-0020af0ba770");
     var devEnum = (ICreateDevEnum)(new SystemDeviceEnum());
     IEnumMoniker enumMon;

@@ -1551,7 +1551,7 @@ async function tuneWinCamera(fps, now) {
   // Did locking the shutter actually buy frame rate AND keep a usable image?
   const rawSpan = winCam.p95 - winCam.p5;
   if (!winCam.verified && now - winCam.manualAt > 2500) {
-    if (rawSpan < 5) {
+    if (rawSpan < 18) {
       const maxExp = winCaps.exposureTime?.max ?? 0;
       const curExp = winCam.expTarget ?? 312;
       if (!winCam.expStepped && maxExp > curExp * 1.15) {
@@ -1566,12 +1566,10 @@ async function tuneWinCamera(fps, now) {
         });
         return;
       }
-      if (rawSpan < 4) {
-        winCam.verified = true;
-        tlog('giveup-flat-image', { rawSpan, p5: winCam.p5, p95: winCam.p95, expTarget: winCam.expTarget });
-        await busy(() => revertWinToAuto(true));
-        return;
-      }
+      winCam.verified = true;
+      tlog('giveup-flat-image', { rawSpan, p5: winCam.p5, p95: winCam.p95, expTarget: winCam.expTarget });
+      await busy(() => revertWinToAuto(true));
+      return;
     }
     winCam.verified = true;
     if (camFps < winCam.baseCamFps + 4) {
@@ -1582,7 +1580,7 @@ async function tuneWinCamera(fps, now) {
     tlog('manual-verified-fps-gained', { baseCamFps: winCam.baseCamFps, camFps, rawSpan });
   }
   // If image collapses to flat noise even after verification, revert to auto so camera stays usable.
-  if (winCam.verified && rawSpan < 4) {
+  if (winCam.verified && rawSpan < 14) {
     if (++winCam.flatSecs >= 2) {
       tlog('revert-flat-image', { rawSpan, p5: winCam.p5, p95: winCam.p95 });
       await busy(() => revertWinToAuto(false));
@@ -1728,7 +1726,7 @@ function updateWinStats(detectDt, now) {
 
   if (winCam.p95 >= 70 || winEnhancer?.active) winCam.darkSecs = 0;
   if (debugOverlay && activeView === 'live' && $('last')) {
-    $('last').textContent = `v1.0.26 · ${fps} fps (cam ${winCam.camFps}) · ${activeDelegate} ${avg.toFixed(0)}ms · ${expStr} · bri+${winCam.briSteps} · ${enhStr} · L${winCam.p5}/${winCam.rawLuma}/${winCam.p95}`;
+    $('last').textContent = `v1.0.27 · ${fps} fps (cam ${winCam.camFps}) · ${activeDelegate} ${avg.toFixed(0)}ms · ${expStr} · bri+${winCam.briSteps} · ${enhStr} · L${winCam.p5}/${winCam.rawLuma}/${winCam.p95}`;
   } else if (winCam.p95 < 70 && (!winEnhancer?.active || (winCam.p95 - winCam.p5) < 2) && ++winCam.darkSecs >= 4 && activeView === 'live' && $('last')) {
     $('last').textContent = 'Camera image is very dark. Turn on a light or face a window.';
   } else if (winStats.lowSecs >= 4 && activeView === 'live' && $('last')) {
