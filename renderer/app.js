@@ -1122,21 +1122,18 @@ function ensureTracker() {
       }
       video.srcObject = stream;
       await video.play();
-      // Windows: UVC webcams often cap frame rate to 7.5 fps in dim lighting due to auto-exposure.
-      // Clamp manual exposureTime to the driver's supported [min, max] range when supported.
+      // Windows: keep standard auto-exposure ('continuous') so image brightness is normal,
+      // and explicitly restore it in case a previous build left the UVC driver in 'manual' mode.
       if (!isMacPlatform) {
         try {
           const track = stream.getVideoTracks()[0];
           const st = track.getSettings?.() || {};
           camInfo = `${st.width || 0}x${st.height || 0}@${Math.round(st.frameRate || 0)}`;
           const caps = track.getCapabilities?.() || {};
-          if (caps.exposureMode?.includes('manual') && caps.exposureTime) {
-            const { min = 10, max = 10000, step = 1 } = caps.exposureTime;
-            const clamped = Math.min(max, Math.max(min, 333));
-            const exposureTime = Math.round((clamped - min) / step) * step + min;
-            await track.applyConstraints({ advanced: [{ exposureMode: 'manual', exposureTime }] });
+          if (caps.exposureMode?.includes('continuous')) {
+            await track.applyConstraints({ advanced: [{ exposureMode: 'continuous' }] });
           }
-        } catch { /* Driver doesn't support UVC manual exposure — skip silently */ }
+        } catch { /* Driver doesn't expose exposureMode — skip silently */ }
       }
       if (PERF) rPerf('camera stream started', `dt=${Math.round(performance.now() - tC0)}ms`);
     })();
