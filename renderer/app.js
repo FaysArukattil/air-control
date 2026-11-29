@@ -1122,7 +1122,7 @@ function ensureTracker() {
       }
       video.srcObject = stream;
       await video.play();
-      // Windows: start in continuous auto-exposure (normal brightness), then auto-tune if FPS < 16
+      // Windows: start in continuous auto-exposure, clean up any elevated brightness from earlier build, then auto-tune if FPS < 16
       if (!isMacPlatform) {
         try {
           winTrack = stream.getVideoTracks()[0];
@@ -1130,6 +1130,12 @@ function ensureTracker() {
           camInfo = `${st.width || 0}x${st.height || 0}@${Math.round(st.frameRate || 0)}`;
           winCaps = winTrack.getCapabilities?.() || {};
           winCam.settledAt = performance.now();
+          if (winCaps.brightness && typeof st.brightness === 'number') {
+            const bMin = winCaps.brightness.min ?? 0, bMax = winCaps.brightness.max ?? 255;
+            if (st.brightness >= bMin + 0.65 * (bMax - bMin)) {
+              await winTrack.applyConstraints({ advanced: [{ brightness: snapCap(winCaps.brightness, (bMin + bMax) / 2) }] });
+            }
+          }
           if (winCaps.exposureMode?.includes('continuous')) {
             await winTrack.applyConstraints({ advanced: [{ exposureMode: 'continuous' }] });
           }
@@ -1177,13 +1183,14 @@ const detectCtx = detectCanvas.getContext('2d', { willReadFrequently: true, alph
 const lumaCanvas = document.createElement('canvas');
 lumaCanvas.width = 16; lumaCanvas.height = 12;
 const lumaCtx = lumaCanvas.getContext('2d', { willReadFrequently: true, alpha: false });
+const lumaSamples = new Uint8Array(16 * 12);
 let winTrack = null, winCaps = null;
 const winCam = {
-  rawLuma: 128, swGamma: 1.0, swAmp: 1.0, appliedGamma: 1.0, appliedAmp: 1.0,
+  rawLuma: 128, p5: 10, p95: 200,
+  scale: 1.0, black: 0, appliedScale: 1.0, appliedBlack: 0, liftActive: false,
   lut: null, mode: 'auto', expTarget: null, lowAutoSecs: 0,
   tunedAt: 0, settledAt: 0, tunerBusy: false,
-  brightBoosted: false, tried500: false, tried625: false, maxExpFpsDrop: false,
-  lumaSeq: 0,
+  tried720: false, switched720: false, lumaSeq: 0,
 };
 const winStats = { t0: performance.now(), frames: 0, detSum: 0, lowSecs: 0, shownHint: false };
 
@@ -1203,32 +1210,39 @@ async function tryWinConstraint(obj) {
   }
 }
 
-function updateWinLift(rawLuma) {
-  const targetGamma = rawLuma >= 90
-    ? 1.0
-    : Math.min(1.0, Math.max(0.32, Math.log(0.42) / Math.log(Math.max(rawLuma, 6) / 255)));
-  const targetAmp = rawLuma < 22 ? Math.min(1.5, Math.max(1.0, 22 / Math.max(rawLuma, 8))) : 1.0;
+function updateWinLift(mean, p5, p95) {
+  const needLift = p95 < 145 || mean < 75;
+  const targetBlack = needLift ? Math.min(p5, 22) : 0;
+  const targetScale = needLift ? Math.min(4.8, Math.max(1.0, 185 / Math.max(p95 - targetBlack, 28))) : 1.0;
 
-  winCam.swGamma = targetGamma >= 0.96 ? 1.0 : (winCam.swGamma * 0.6 + targetGamma * 0.4);
-  winCam.swAmp = targetGamma >= 0.96 ? 1.0 : (winCam.swAmp * 0.6 + targetAmp * 0.4);
-  if (winCam.swGamma >= 0.97) { winCam.swGamma = 1.0; winCam.swAmp = 1.0; }
+  if (!needLift || targetScale <= 1.08) {
+    winCam.scale = 1.0;
+    winCam.black = 0;
+  } else {
+    winCam.scale = winCam.scale * 0.65 + targetScale * 0.35;
+    winCam.black = winCam.black * 0.65 + targetBlack * 0.35;
+  }
 
-  if (Math.abs(winCam.swGamma - winCam.appliedGamma) >= 0.025 || Math.abs(winCam.swAmp - winCam.appliedAmp) >= 0.04) {
-    winCam.appliedGamma = winCam.swGamma;
-    winCam.appliedAmp = winCam.swAmp;
-    if (winCam.swGamma < 0.97) {
+  const shouldEnable = winCam.scale > 1.12;
+  if (shouldEnable !== winCam.liftActive || (shouldEnable && (Math.abs(winCam.scale - winCam.appliedScale) >= 0.14 || Math.abs(winCam.black - winCam.appliedBlack) >= 2))) {
+    winCam.liftActive = shouldEnable;
+    winCam.appliedScale = winCam.scale;
+    winCam.appliedBlack = winCam.black;
+    if (shouldEnable) {
       const lut = winCam.lut || (winCam.lut = new Uint8Array(256));
-      const g = winCam.swGamma, amp = winCam.swAmp;
+      const blk = winCam.black, scl = winCam.scale;
       for (let i = 0; i < 256; i++) {
-        const c = i <= 2 ? 0 : (i - 2) / 253;
-        lut[i] = Math.round(Math.min(255, Math.max(0, amp * Math.pow(c, g) * 255)));
+        const norm = Math.max(0, ((i - blk) * scl) / 255);
+        lut[i] = Math.round(Math.min(255, Math.pow(Math.min(1, norm), 0.78) * 255));
       }
+      const pts = [];
+      for (let k = 0; k <= 32; k++) {
+        const idx = Math.min(255, Math.round((k / 32) * 255));
+        pts.push((lut[idx] / 255).toFixed(3));
+      }
+      const tv = pts.join(' ');
       for (const id of ['win-gamma-r', 'win-gamma-g', 'win-gamma-b']) {
-        const el = $(id);
-        if (el) {
-          el.setAttribute('exponent', g.toFixed(3));
-          el.setAttribute('amplitude', amp.toFixed(3));
-        }
+        $(id)?.setAttribute('tableValues', tv);
       }
       video.style.filter = 'url(#win-cam-lift)';
     } else {
@@ -1242,76 +1256,67 @@ function measureWinLuma() {
   if (!video.videoWidth || !video.videoHeight) return;
   lumaCtx.drawImage(video, 0, 0, 16, 12);
   const d = lumaCtx.getImageData(0, 0, 16, 12).data;
+  const n = lumaSamples.length;
   let sum = 0;
-  for (let i = 0; i < d.length; i += 4) sum += d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114;
-  winCam.rawLuma = Math.round(sum / (d.length / 4));
-  updateWinLift(winCam.rawLuma);
+  for (let i = 0, j = 0; j < n; i += 4, j++) {
+    const y = Math.round(d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114);
+    lumaSamples[j] = y;
+    sum += y;
+  }
+  lumaSamples.sort();
+  winCam.rawLuma = Math.round(sum / n);
+  winCam.p5 = lumaSamples[Math.floor(n * 0.05)];
+  winCam.p95 = lumaSamples[Math.floor(n * 0.95)];
+  updateWinLift(winCam.rawLuma, winCam.p5, winCam.p95);
 }
 
 async function tuneWinCamera(fps, now) {
-  if (!winTrack || !winCaps || winCam.tunerBusy) return;
+  if (!winTrack || !winCaps || winCam.tunerBusy || winCam.mode !== 'auto') return;
   if (now - winCam.settledAt < 1200 || now - winCam.tunedAt < 1800) return;
 
-  if (winCam.mode === 'auto') {
-    if (fps >= 18) { winCam.lowAutoSecs = 0; return; }
-    if (fps > 0 && fps < 16) {
-      winCam.lowAutoSecs++;
-      if (winCam.lowAutoSecs >= 2 && winCaps.exposureMode?.includes('manual') && winCaps.exposureTime) {
-        winCam.tunerBusy = true;
-        try {
-          await tryWinConstraint({ exposureMode: 'manual' });
-          const exp = snapCap(winCaps.exposureTime, 333);
-          await tryWinConstraint({ exposureTime: exp });
-          if (winCaps.iso) await tryWinConstraint({ iso: snapCap(winCaps.iso, winCaps.iso.max) });
-          if (winCaps.exposureCompensation) {
-            await tryWinConstraint({ exposureCompensation: snapCap(winCaps.exposureCompensation, winCaps.exposureCompensation.max) });
-          }
-          winCam.mode = 'manual';
-          winCam.expTarget = exp;
-          winCam.lowAutoSecs = 0;
-          winCam.tunedAt = performance.now();
-        } finally { winCam.tunerBusy = false; }
-      }
+  if (fps >= 18) { winCam.lowAutoSecs = 0; return; }
+  if (fps <= 0 || fps >= 16) return;
+
+  winCam.lowAutoSecs++;
+  if (winCam.lowAutoSecs < 2) return;
+
+  // Step 1: briefly try 720p in continuous mode (some laptop cams use 30fps MJPG at 720p vs 7.5fps YUY2 at 480p)
+  if (!winCam.tried720 && winCaps.width?.max >= 1280) {
+    winCam.tried720 = true;
+    winCam.lowAutoSecs = 0;
+    winCam.tunerBusy = true;
+    try {
+      await winTrack.applyConstraints({ width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } });
+      winCam.switched720 = true;
+      const st = winTrack.getSettings?.() || {};
+      camInfo = `${st.width || 0}x${st.height || 0}@${Math.round(st.frameRate || 0)}`;
+    } catch { /* 720p switch unsupported */ }
+    finally {
+      winCam.tunedAt = performance.now();
+      winCam.tunerBusy = false;
     }
     return;
   }
 
-  // Manual exposure closed-loop refinement
-  if (winCam.expTarget > 400 && fps > 0 && fps < 14) {
-    // Longer exposure dropped hardware FPS back toward 7.5 fps -> revert immediately to 333 (30 fps)
+  // Step 2: revert to 640x480 if 720p didn't help, and lock manual 30fps shutter + hardware gain/ISO
+  if (winCaps.exposureMode?.includes('manual') && winCaps.exposureTime) {
     winCam.tunerBusy = true;
     try {
+      if (winCam.switched720) {
+        try { await winTrack.applyConstraints({ width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30, min: 15, max: 30 } }); } catch { }
+        winCam.switched720 = false;
+      }
+      await tryWinConstraint({ exposureMode: 'manual' });
       const exp = snapCap(winCaps.exposureTime, 333);
       await tryWinConstraint({ exposureTime: exp });
-      winCam.expTarget = exp;
-      winCam.maxExpFpsDrop = true;
-      winCam.tunedAt = performance.now();
-    } finally { winCam.tunerBusy = false; }
-    return;
-  }
-
-  if (winCam.rawLuma < 26 && !winCam.maxExpFpsDrop) {
-    winCam.tunerBusy = true;
-    try {
-      if (winCaps.brightness && !winCam.brightBoosted) {
-        const b = winCaps.brightness;
-        const target = (b.min ?? 0) + 0.72 * ((b.max ?? 255) - (b.min ?? 0));
-        await tryWinConstraint({ brightness: snapCap(b, target) });
-        winCam.brightBoosted = true;
-        winCam.tunedAt = performance.now();
-      } else if (!winCam.tried500 && winCaps.exposureTime) {
-        const exp = snapCap(winCaps.exposureTime, 500);
-        await tryWinConstraint({ exposureTime: exp });
-        winCam.expTarget = exp;
-        winCam.tried500 = true;
-        winCam.tunedAt = performance.now();
-      } else if (winCam.rawLuma < 20 && !winCam.tried625 && winCaps.exposureTime) {
-        const exp = snapCap(winCaps.exposureTime, 625);
-        await tryWinConstraint({ exposureTime: exp });
-        winCam.expTarget = exp;
-        winCam.tried625 = true;
-        winCam.tunedAt = performance.now();
+      if (winCaps.iso) await tryWinConstraint({ iso: snapCap(winCaps.iso, winCaps.iso.max) });
+      if (winCaps.exposureCompensation) {
+        await tryWinConstraint({ exposureCompensation: snapCap(winCaps.exposureCompensation, winCaps.exposureCompensation.max) });
       }
+      winCam.mode = 'manual';
+      winCam.expTarget = exp;
+      winCam.lowAutoSecs = 0;
+      winCam.tunedAt = performance.now();
     } finally { winCam.tunerBusy = false; }
   }
 }
@@ -1320,7 +1325,7 @@ function getDetectInput() {
   if (isMacPlatform) return video;
   const vw = video.videoWidth, vh = video.videoHeight;
   if (!vw || !vh) return video;
-  const needLift = winCam.swGamma < 0.97 && winCam.lut;
+  const needLift = winCam.liftActive && winCam.lut;
   if (activeDelegate === 'CPU' || needLift) {
     const maxW = activeDelegate === 'CPU' ? 384 : 480;
     const w = Math.min(vw, maxW), h = Math.max(1, Math.round(w * (vh / vw)));
@@ -1357,7 +1362,8 @@ function updateWinStats(detectDt, now) {
   const avg = winStats.frames ? winStats.detSum / winStats.frames : 0;
   window.__air = {
     fps, detectAvgMs: +avg.toFixed(1), delegate: activeDelegate, cam: camInfo, lowFpsMode,
-    expMode: winCam.mode, expTarget: winCam.expTarget, rawLuma: winCam.rawLuma, swGamma: +winCam.swGamma.toFixed(2),
+    expMode: winCam.mode, expTarget: winCam.expTarget, rawLuma: winCam.rawLuma,
+    p5: winCam.p5, p95: winCam.p95, scale: +winCam.scale.toFixed(2),
   };
 
   tuneWinCamera(fps, now);
@@ -1375,7 +1381,7 @@ function updateWinStats(detectDt, now) {
   }
   if (debugOverlay && activeView === 'live' && $('last')) {
     const expStr = winCam.mode === 'manual' ? `exp:${winCam.expTarget}` : 'auto';
-    $('last').textContent = `${fps} fps · ${activeDelegate} ${avg.toFixed(0)}ms · ${expStr} · L${winCam.rawLuma}/g${winCam.swGamma.toFixed(2)}`;
+    $('last').textContent = `${fps} fps · ${activeDelegate} ${avg.toFixed(0)}ms · ${expStr} · L${winCam.p5}/${winCam.rawLuma}/${winCam.p95}`;
   } else if (winStats.lowSecs >= 4 && activeView === 'live' && $('last')) {
     winStats.shownHint = true;
     $('last').textContent = avg < 35
@@ -1480,10 +1486,9 @@ function drawLandmarksOn(targetCanvas, targetCtx, lm, color, info, drawVideoBg =
   if (targetCanvas.width !== vw || targetCanvas.height !== vh) { targetCanvas.width = vw; targetCanvas.height = vh; }
   targetCtx.clearRect(0, 0, vw, vh);
   if (drawVideoBg) {
-    const f = !isMacPlatform && winCam.swGamma < 0.97 ? 'url(#win-cam-lift)' : '';
-    if (f) targetCtx.filter = f;
+    if (!isMacPlatform && winCam.liftActive) targetCtx.filter = 'url(#win-cam-lift)';
     targetCtx.drawImage(video, 0, 0, vw, vh);
-    if (f) targetCtx.filter = 'none';
+    if (!isMacPlatform && winCam.liftActive) targetCtx.filter = 'none';
   }
   if (!lm) return;
 

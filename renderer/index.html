@@ -12,9 +12,9 @@
   <svg width="0" height="0" style="position:absolute;width:0;height:0;pointer-events:none" aria-hidden="true">
     <filter id="win-cam-lift" color-interpolation-filters="sRGB">
       <feComponentTransfer>
-        <feFuncR id="win-gamma-r" type="gamma" amplitude="1" exponent="1" offset="0"/>
-        <feFuncG id="win-gamma-g" type="gamma" amplitude="1" exponent="1" offset="0"/>
-        <feFuncB id="win-gamma-b" type="gamma" amplitude="1" exponent="1" offset="0"/>
+        <feFuncR id="win-gamma-r" type="table" tableValues="0 1"/>
+        <feFuncG id="win-gamma-g" type="table" tableValues="0 1"/>
+        <feFuncB id="win-gamma-b" type="table" tableValues="0 1"/>
       </feComponentTransfer>
     </filter>
   </svg>
