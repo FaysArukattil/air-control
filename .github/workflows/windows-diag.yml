@@ -1,0 +1,209 @@
+name: Windows Diagnostic (Phase 5)
+
+# Manually triggered from the GitHub Actions UI on any branch.
+# Purpose: collect full camera + GPU telemetry from the windows-latest runner
+# to inform Stage 2 of the Windows 30 FPS fix.
+#
+# How to use:
+#   1. Push this workflow to main (or any branch).
+#   2. Go to Actions → "Windows Diagnostic (Phase 5)" → Run workflow.
+#   3. Wait ~10 min for the job to complete.
+#   4. Download the `windows-diag-report` artifact (zip).
+#   5. Open diag-output.json and diag-output-dshow.json and paste them into
+#      the GitHub issue / share with the developer so Stage 2 can proceed.
+#
+# What it does:
+#   - Runs npm test on Windows (verifies Stage 1 code is clean)
+#   - Builds the Windows installer (dist:win) → uploaded as artifact so you
+#     can install it on your real Windows laptop for Ctrl+Shift+C diagnostics
+#   - Runs a headless Electron diagnostic script (scripts/win-diag.mjs) twice:
+#       Pass 1: Default (Media Foundation) → diag-output.json
+#       Pass 2: AIR_WIN_DSHOW=1 (DirectShow fallback) → diag-output-dshow.json
+#     Both passes enumerate video devices, probe WebGL2 renderer, and read
+#     camera capabilities/settings. The CI runner has no physical webcam so
+#     camera fields will be empty/null — but GPU, Chromium flags, and device
+#     list ARE collected. The installer is what you use on real hardware.
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_installer:
+        description: 'Build Windows installer (adds ~6 min)'
+        required: false
+        default: 'true'
+        type: choice
+        options: ['true', 'false']
+
+permissions:
+  contents: read
+
+jobs:
+  # ── 1. Run gesture unit tests on Windows ────────────────────────────────────
+  test-windows:
+    name: npm test (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies (skip postinstall model fetch)
+        run: npm ci --ignore-scripts
+
+      - name: Verify MediaPipe hand model (>= 5 MB)
+        shell: bash
+        run: |
+          node -e "const s=require('fs').statSync('models/hand_landmarker.task').size; \
+            if(s<5*1024*1024) throw new Error('Model too small: '+s); \
+            console.log('Model OK:', s, 'bytes');"
+
+      - name: Run gesture unit tests
+        run: npm test
+
+  # ── 2. Headless Electron diagnostics (MF + DirectShow A/B) ──────────────────
+  diag-headless:
+    name: Headless Electron camera + GPU probe
+    runs-on: windows-latest
+    needs: test-windows
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies (skip model fetch)
+        run: npm ci --ignore-scripts
+
+      - name: Verify MediaPipe hand model (>= 5 MB)
+        shell: bash
+        run: |
+          node -e "const s=require('fs').statSync('models/hand_landmarker.task').size; \
+            if(s<5*1024*1024) throw new Error('Model too small: '+s); \
+            console.log('Model OK:', s, 'bytes');"
+
+      - name: Run diagnostic — MediaFoundation path (default)
+        shell: bash
+        # xvfb-action is Linux-only; on Windows, Electron can open an offscreen
+        # window without a display server. We use --no-sandbox for the CI env.
+        run: |
+          npx --yes electron@$(node -p "require('./node_modules/electron/package.json').version") \
+            --no-sandbox \
+            scripts/win-diag.mjs \
+            2>&1 | tee diag-mf.log || true
+          if [ -f diag-output.json ]; then
+            echo "=== diag-output.json (MediaFoundation) ==="
+            cat diag-output.json
+          else
+            echo "diag-output.json not produced — see log above"
+            echo '{"error":"script did not produce output"}' > diag-output.json
+          fi
+
+      - name: Run diagnostic — DirectShow path (AIR_WIN_DSHOW=1)
+        shell: bash
+        env:
+          AIR_WIN_DSHOW: '1'
+        run: |
+          npx --yes electron@$(node -p "require('./node_modules/electron/package.json').version") \
+            --no-sandbox \
+            scripts/win-diag.mjs \
+            2>&1 | tee diag-dshow.log || true
+          if [ -f diag-output.json ]; then
+            cp diag-output.json diag-output-dshow.json
+            echo "=== diag-output-dshow.json (DirectShow) ==="
+            cat diag-output-dshow.json
+          else
+            echo "diag-output-dshow.json not produced"
+            echo '{"error":"script did not produce output"}' > diag-output-dshow.json
+          fi
+
+      - name: Collect system GPU info (dxdiag)
+        shell: powershell
+        run: |
+          dxdiag /t dxdiag.txt
+          Start-Sleep -Seconds 15
+          if (Test-Path dxdiag.txt) {
+            Get-Content dxdiag.txt | Select-String -Pattern "Card name|Driver Version|Display Memory|Monitor Name|Current Mode|WDDM" | ForEach-Object { $_.Line }
+          } else {
+            Write-Host "dxdiag.txt not found"
+          }
+
+      - name: Bundle diagnostic report
+        shell: bash
+        run: |
+          mkdir -p diag-report
+          cp diag-output.json diag-report/diag-output-mediafoundation.json 2>/dev/null || true
+          cp diag-output-dshow.json diag-report/diag-output-directshow.json 2>/dev/null || true
+          cp diag-mf.log diag-report/electron-log-mediafoundation.txt 2>/dev/null || true
+          cp diag-dshow.log diag-report/electron-log-directshow.txt 2>/dev/null || true
+          cp dxdiag.txt diag-report/dxdiag.txt 2>/dev/null || true
+          cat > diag-report/README.txt << 'EOF'
+          Air Control — Phase 5 Stage 1 Windows Diagnostic Report
+          =========================================================
+          Files:
+            diag-output-mediafoundation.json  — camera + GPU probe (default MF path)
+            diag-output-directshow.json       — camera + GPU probe (AIR_WIN_DSHOW=1 / DS path)
+            electron-log-mediafoundation.txt  — full Electron console log (MF)
+            electron-log-directshow.txt       — full Electron console log (DirectShow)
+            dxdiag.txt                        — Windows DirectX diagnostic report
+
+          NOTE: GitHub Actions windows-latest runner has NO physical webcam.
+          Camera fields (winCaps, winSettings, camLabel) will be null or empty.
+          The GPU/ANGLE/renderer fields ARE valid — they tell us what backend
+          Electron uses on Windows.
+
+          For real camera data: install the Windows installer on your laptop,
+          open Air Control, let hand tracking start, then press Ctrl+Shift+C
+          and paste the copied JSON into the GitHub issue.
+          EOF
+          ls -la diag-report/
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-diag-report
+          path: diag-report/
+          if-no-files-found: warn
+
+  # ── 3. Build Windows installer (optional, ~6 min) ───────────────────────────
+  build-installer:
+    name: Build Windows installer
+    runs-on: windows-latest
+    needs: test-windows
+    if: inputs.build_installer == 'true'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Verify MediaPipe hand model (>= 5 MB)
+        shell: bash
+        run: |
+          node -e "const s=require('fs').statSync('models/hand_landmarker.task').size; \
+            if(s<5*1024*1024) throw new Error('Model too small: '+s); \
+            console.log('Model OK:', s, 'bytes');"
+
+      - name: Build Windows installer
+        run: npm run dist:win
+
+      - name: Verify installer exists
+        shell: bash
+        run: |
+          test -f dist/Air-Control-Setup.exe
+          ls -lh dist/Air-Control-Setup.exe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer-diag-build
+          path: dist/Air-Control-Setup.exe
+          if-no-files-found: error

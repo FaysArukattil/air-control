@@ -219,6 +219,7 @@ Recorded retroactively from git history so the baseline before Phase 5 is exact:
   - Expanded `window.__air` with: `giveUp`, `camLabel` (track label), `glRenderer` (WebGL2 `UNMASKED_RENDERER_WEBGL`), `winCaps` (full `getCapabilities()` snapshot), `winSettings` (full `getSettings()` snapshot), `tuneLog` (copy of decision history).
   - Added `Ctrl+Shift+C` hotkey (Windows only): copies a full diagnostic JSON (all `window.__air` + `navigator.platform` + `userAgent`) to clipboard with a 3-second toast. Falls back to DevTools console if clipboard is blocked.
   - Added `AIR_WIN_DSHOW=1` env flag in `main.js` (Windows only): appends `MediaFoundationVideoCapture` to the disabled-features list forcing DirectShow fallback. A/B test: `AIR_WIN_DSHOW=1 npm start` (PowerShell: `$env:AIR_WIN_DSHOW='1'; npm start`).
+  - Added `.github/workflows/windows-diag.yml` + `scripts/win-diag.mjs` (`workflow_dispatch`): runs `npm test` on `windows-latest`, runs headless Electron MediaFoundation vs DirectShow + `dxdiag` probes, and builds `dist/Air-Control-Setup.exe` (`windows-installer-diag-build` artifact) so the user can install and run `Ctrl+Shift+C` on real Windows hardware from a macOS dev machine.
   - `npm test` → **148/148 gesture tests pass**. macOS path unchanged.
 - [ ] **Stage 2**: Fix capture-level 8 FPS ceiling on Windows — *pending Stage 1 telemetry from Windows hardware*
 - [ ] **Stage 3**: GPU Computational Low-Light Pipeline (WebGL2/WebGPU motion-aware temporal 3DNR + adaptive tone curve, zero CPU `getImageData` readback)
@@ -228,3 +229,4 @@ Recorded retroactively from git history so the baseline before Phase 5 is exact:
 ## Last updated
 - 2026-11-29 15:58 IST — Completed Stage 0 research & established Phase 5 systematic tracking and multi-agent handoff (`docs/PHASE5-WINDOWS-30FPS.md`).
 - 2026-11-29 16:05 IST — Completed Stage 1 Windows diagnostic instrumentation (commit `91bed59`). Awaiting Ctrl+Shift+C output from Windows laptop before Stage 2.
+- 2026-11-29 16:11 IST — Added `.github/workflows/windows-diag.yml` and `scripts/win-diag.mjs` so Windows diagnostics + `Air-Control-Setup.exe` can be built via GitHub Actions from macOS.
