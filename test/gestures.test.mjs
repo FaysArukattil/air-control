@@ -648,5 +648,150 @@ const rot = (lm, deg) => { const a = deg * Math.PI / 180, c = Math.cos(a), s = M
   }
 }
 
+// ---- Golden-output regression check for macOS default profile ----
+if (!WIN) {
+  const runSeq = (fn) => {
+    const events = [];
+    const eng = new GestureEngine(e => events.push(e), SCREEN, {});
+    let t = 1000;
+    const wait = (ms, lm) => { for (let i = 0; i < ms / FRAME; i++) { eng.update(lm, t, 1); t += FRAME; } };
+    fn(wait, eng);
+    return events.filter(e => e.type !== 'move').map(e => `${e.type}:${e.target || e.dir || ''}:${e.amount || ''}`);
+  };
+  const seq = runSeq((wait) => {
+    wait(300, hand(C));
+    wait(100, hand({ ...C, pinch: true })); wait(100, hand(C));
+    wait(400, hand({ ...C, ring: 'curl', pinky: 'curl' })); wait(300, hand(C));
+    wait(400, hand({ ...C, middle: 'curl', ring: 'curl' })); wait(300, hand(C));
+  });
+  ok(seq.filter(s => s.startsWith('down')).length === 1 &&
+     seq.filter(s => s.startsWith('up')).length === 1 &&
+     seq.filter(s => s === 'reel:next:').length === 1 &&
+     seq.filter(s => s === 'reel:prev:').length === 1,
+     `macOS golden sequence matches (${seq.join(',')})`);
+}
+
+// ---- Webcam noise stress tests (run in --win profile) ----
+if (WIN) {
+  function mulberry32(seed) {
+    let a = seed >>> 0;
+    return () => {
+      a = (a + 0x6D2B79F5) >>> 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  function gaussian(rng, sigma) {
+    const u1 = Math.max(1e-12, rng()), u2 = rng();
+    return Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2) * sigma;
+  }
+  function addNoise(lm, rng, sigmaXY, sigmaZ) {
+    return lm.map(p => ({
+      x: p.x + gaussian(rng, sigmaXY),
+      y: p.y + gaussian(rng, sigmaXY),
+      z: (p.z || 0) + gaussian(rng, sigmaZ),
+    }));
+  }
+
+  const withThumbNoise = (lm, deg, len = 0.045) => {
+    const a = deg * Math.PI / 180;
+    lm[2] = { x: lm[2].x - 0.015, y: lm[2].y };
+    const b = lm[2];
+    const q = (k) => ({ x: b.x + Math.sin(a) * len * k, y: b.y - Math.cos(a) * len * k });
+    lm[3] = q(1); lm[4] = q(2);
+    return lm;
+  };
+  const mkVolUp = () => withThumbNoise(hand({ ...C, fist: true }), 0);
+  const mkVolDn = () => withThumbNoise(hand({ ...C, fist: true }), 165);
+  const mkBriUp = () => withThumbNoise(hand({ ...C, index: 'curl', middle: 'curl', ring: 'curl', pinky: 'ext' }), 0);
+  const mkBriDn = () => withThumbNoise(hand({ ...C, index: 'curl', middle: 'curl', ring: 'curl', pinky: 'ext' }), 165);
+
+  function runNoisyTrial(seed, sigma, dtMs, stages) {
+    const rng = mulberry32(seed);
+    const events = [];
+    const eng = new GestureEngine(e => events.push(e), SCREEN, WIN_TUNING);
+    let t = 1000;
+    for (const [ms, lmFn] of stages) {
+      const steps = Math.round(ms / dtMs);
+      for (let i = 0; i < steps; i++) {
+        eng.update(addNoise(lmFn(), rng, sigma, sigma * 2.5), t, 1);
+        t += dtMs;
+      }
+    }
+    return events;
+  }
+
+  const TRIALS = 30;
+  const poses = [
+    {
+      name: 'vol-up',
+      stages: [[300, () => hand(C)], [350, () => hand({ ...C, fist: true })], [1200, mkVolUp]],
+      check: (ev) => ev.some(e => e.type === 'knob' && e.target === 'volume' && e.amount > 0),
+    },
+    {
+      name: 'vol-down',
+      stages: [[300, () => hand(C)], [350, () => hand({ ...C, fist: true })], [1200, mkVolDn]],
+      check: (ev) => ev.some(e => e.type === 'knob' && e.target === 'volume' && e.amount < 0),
+    },
+    {
+      name: 'bri-up',
+      stages: [[300, () => hand(C)], [800, mkBriUp]],
+      check: (ev) => ev.some(e => e.type === 'knob' && e.target === 'brightness' && e.amount > 0),
+    },
+    {
+      name: 'bri-down',
+      stages: [[300, () => hand(C)], [800, mkBriDn]],
+      check: (ev) => ev.some(e => e.type === 'knob' && e.target === 'brightness' && e.amount < 0),
+    },
+    {
+      name: 'reel-next',
+      stages: [[300, () => hand(C)], [600, () => V()]],
+      check: (ev) => ev.some(e => e.type === 'reel' && e.dir === 'next'),
+    },
+    {
+      name: 'reel-prev',
+      stages: [[300, () => hand(C)], [600, () => ROCK()]],
+      check: (ev) => ev.some(e => e.type === 'reel' && e.dir === 'prev'),
+    },
+  ];
+
+  for (const sigma of [0.004, 0.008, 0.012]) {
+    const enforce = sigma <= 0.008;
+    for (const [fpsLabel, dtMs] of [['25fps', 40], ['60fps', 16]]) {
+      for (const p of poses) {
+        let hits = 0;
+        for (let i = 0; i < TRIALS; i++) {
+          const ev = runNoisyTrial(10000 + i * 37 + Math.round(sigma * 100000) + dtMs, sigma, dtMs, p.stages);
+          if (p.check(ev)) hits++;
+        }
+        const pct = Math.round((hits / TRIALS) * 100);
+        if (enforce) {
+          ok(pct >= 90, `noise sigma=${sigma} (${fpsLabel}) ${p.name}: ${hits}/${TRIALS} (${pct}% >= 90%)`);
+        } else {
+          console.log(`INFO  noise sigma=${sigma} (${fpsLabel}) ${p.name}: ${hits}/${TRIALS} (${pct}%)`);
+        }
+      }
+    }
+  }
+
+  // Noisy false-positive trials at sigma=0.008 (30 trials each): must emit 0 volume/brightness/reel events
+  const fpCases = [
+    { name: 'open-palm', stages: [[1500, () => hand(C)]] },
+    { name: 'pointing', stages: [[300, () => hand(C)], [1200, () => hand({ ...C, middle: 'curl', ring: 'curl', pinky: 'curl' })]] },
+    { name: 'resting-fist', stages: [[300, () => hand(C)], [1500, () => hand({ ...C, fist: true })]] },
+    { name: 'thumb-sideways-90', stages: [[300, () => hand(C)], [350, () => hand({ ...C, fist: true })], [1500, () => withThumbNoise(hand({ ...C, fist: true }), 90)]] },
+    { name: 'thumb-diagonal-45', stages: [[300, () => hand(C)], [350, () => hand({ ...C, fist: true })], [1500, () => withThumbNoise(hand({ ...C, fist: true }), 45)]] },
+  ];
+  for (const fp of fpCases) {
+    let falsePos = 0;
+    for (let i = 0; i < TRIALS; i++) {
+      const ev = runNoisyTrial(90000 + i * 53, 0.008, 40, fp.stages);
+      if (ev.some(e => e.type === 'knob' || e.type === 'reel')) falsePos++;
+    }
+    ok(falsePos === 0, `noise sigma=0.008 false-positive check (${fp.name}): ${falsePos}/${TRIALS} unwanted events`);
+  }
+}
+
 console.log(failures ? `\n${failures} FAILED` : '\nall passed');
 process.exit(failures ? 1 : 0);

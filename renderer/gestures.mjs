@@ -99,13 +99,26 @@ export const DEFAULTS = {
   thumbZWeight: Z_WEIGHT,  // depth weight used ONLY for thumb measurements (MediaPipe's z is the noisiest axis)
   thumbSmoothMs: 0,        // time constant of the low-pass applied to the thumb measurements (0 = off)
   thumbConfirmGraceMs: 0,  // a break shorter than this does not cancel a thumb pose that is still in its hold-to-confirm window
+  // Noise handling for SHAPE measurements (finger ratios used by fist/shaka/reels). Mac defaults leave these off (0).
+  // WIN_TUNING sets shapeZWeight and shapeSmoothMs to stabilise the ratios on jittery webcam z.
+  shapeZWeight: Z_WEIGHT,  // z weight for ratio distances (0 = ignore z in ratios; default = same as cursor)
+  shapeSmoothMs: 0,        // EMA time constant for the finger ratios used by fist/shaka shape tests (0 = off)
+  // Reel grace window: a pose dropout shorter than this (ms) does not cancel the confirmation hold.
+  // 0 = off (Mac); WIN_TUNING sets ~180ms so one noisy frame can't reset a reel that's nearly confirmed.
+  reelConfirmGraceMs: 0,
+  // Separate fist threshold for the volume pose (fistShape), so we can loosen volume detection on Windows
+  // without touching the clutch fistEnter/fistExit that protect pinch/drag.
+  // 0 = use fistEnter / fistExit (Mac behaviour).
+  volFistEnter: 0,
+  volFistExit: 0,
 };
 
 // Noise-tolerant profile for ordinary webcams (Windows laptops, USB cameras): per-frame landmark jitter there is several
 // times larger than on a MacBook camera, which made the strict thumbs-up/down + shaka checks flicker and never confirm.
-// Instead of loosening the pose shape a lot, this averages the thumb measurements over ~70 ms, trusts depth less,
-// forgives a single dropped frame while the pose is being confirmed, and relaxes the thresholds a little.
+// Instead of loosening the pose shape a lot, this averages measurements over ~70-75 ms, trusts depth less,
+// forgives short dropouts while a pose is being confirmed, and relaxes the thresholds a little.
 export const WIN_TUNING = {
+  // Thumb smoothing (volume + brightness)
   thumbZWeight: 0.2,
   thumbSmoothMs: 70,
   thumbConfirmGraceMs: 130,
@@ -118,6 +131,29 @@ export const WIN_TUNING = {
   thumbHoldMs: 100,
   thumbDropMs: 320,
   volFistMs: 200,
+  // Shape smoothing: stabilises the finger ratios used by fistShape, shakaShape and reel pose checks.
+  // On webcams the z axis is the noisiest; reducing zw to 0.2 and smoothing over ~75 ms prevents single
+  // bad frames from resetting a pose that is otherwise being held correctly.
+  shapeZWeight: 0.2,
+  shapeSmoothMs: 50,
+  // Reel grace: a pose dropout shorter than this does not cancel the reel hold-to-confirm window.
+  reelConfirmGraceMs: 180,
+  // Reel thresholds — loosened for webcam jitter while keeping reelExtend strictly > reelCurl
+  // so closing fingers together into a fist can never satisfy both extended and curled at once.
+  reelExtend: 1.38,       // was 1.45: index+middle/pinky must be extended to start (more tolerant)
+  reelCurl: 1.28,         // was 1.25: ring/middle curled at or below this (keeps +0.10 gap below reelExtend)
+  reelExtendStay: 1.05,   // was 1.10: once active, keeps the pose at this level
+  reelCurlStay: 1.50,     // was 1.45: once active, the curl may relax a little
+  reelThumbMin: 0.22,     // was 0.30: thumb check is lighter (webcam thumb ratios are noisy too)
+  reelDropMs: 220,        // was 150: forgive dropouts up to 220ms
+  reelHoldMs: 260,        // was 220: hold slightly longer to avoid accidental triggers
+  // Separate fist threshold for the volume pose (not for clutch): loosened so a less-clenched fist
+  // on a noisy webcam still counts. Clutch stays gated on fistEnter: 1.30 / fistExit: 1.55.
+  volFistEnter: 1.42,     // was 0 → uses fistEnter (1.30); 1.42 = loose fist accepted for volume
+  volFistExit: 1.65,      // was 0 → uses fistExit  (1.55); 1.65 = stays active through wobble
+  // Thumbs-up / thumbs-down angle: slightly wider than Mac while still rejecting 35 deg diagonal and 108 deg sideways
+  thumbFistDownTilt: 0.38,     // was 0.45: ~22 deg below horizontal (rejects 108 deg = 0.31)
+  thumbFistTilt: 0.84,         // was 0.86: ~33 deg from vertical (rejects 35 deg = 0.82)
 };
 
 // Palm-centre anchor: none of these points move when fingers curl, hide, or pinch.
@@ -200,6 +236,8 @@ export class GestureEngine {
     this.tpSince = 0; this.tpHold = 0; this.tpLast = 0; this.tpT = 0; this.tpAcc = 0;
     this.thumbF = null;              // smoothed thumb measurements (see thumbSmoothMs)
     this.thumbDbg = null;
+    this.shapeF = null;              // smoothed shape (finger ratio) measurements (see shapeSmoothMs)
+    this.reelDbg = null;
     this.candKind = null;
     this.pinchFrames = 0;
     this.openFrames = 0;
@@ -296,6 +334,32 @@ export class GestureEngine {
     const curledAll = ratios.every((r) => r < o.fistEnter);
     const curledTight = ratios.every((r) => r < o.fistTight);
 
+    // ---- Optional shape smoothing (Windows profile) ----
+    // On noisy webcams the z axis makes per-frame ratios jump around thresholds.
+    // shapeSmoothMs > 0 applies a low-pass EMA to the four finger ratios so a single bad frame
+    // can't break a pose. The smoothed values are used ONLY for fistShape, shakaShape, and reel
+    // pose checks. Clutch (curledAll/curledTight) and pinch distances keep the raw values.
+    let ri, rm, rr, rp;
+    if (o.shapeSmoothMs > 0) {
+      const dS = (i, j) => dist(lm[i], lm[j], aspect, o.shapeZWeight);
+      const rawRi = dS(0, 8) / Math.max(dS(0, 5), 1e-4);
+      const rawRm = dS(0, 12) / Math.max(dS(0, 9), 1e-4);
+      const rawRr = dS(0, 16) / Math.max(dS(0, 13), 1e-4);
+      const rawRp = dS(0, 20) / Math.max(dS(0, 17), 1e-4);
+      const f = this.shapeF;
+      const a = f ? 1 - Math.exp(-Math.max(t - f.t, 1) / o.shapeSmoothMs) : 1;
+      this.shapeF = {
+        t,
+        ri: f ? f.ri + a * (rawRi - f.ri) : rawRi,
+        rm: f ? f.rm + a * (rawRm - f.rm) : rawRm,
+        rr: f ? f.rr + a * (rawRr - f.rr) : rawRr,
+        rp: f ? f.rp + a * (rawRp - f.rp) : rawRp,
+      };
+      ri = this.shapeF.ri; rm = this.shapeF.rm; rr = this.shapeF.rr; rp = this.shapeF.rp;
+    } else {
+      [ri, rm, rr, rp] = ratios;
+    }
+
     // ---- palm anchor + glitch guard ----
     let ax = 0, ay = 0;
     for (const [i, w] of ANCHOR_POINTS) { ax += lm[i].x * w; ay += lm[i].y * w; }
@@ -326,8 +390,6 @@ export class GestureEngine {
     const dpy = this.lastPos ? this.pos.y - this.lastPos.y : 0;
     this.lastPos = { x: this.pos.x, y: this.pos.y };
 
-    const [ri, rm, rr, rp] = ratios;
-
     // ---- thumb gestures: fist+thumb = volume, shaka+thumb = brightness ----
     const volOn = !!o.volumeEnabled, briOn = !!o.brightnessEnabled;
     if (volOn || briOn) {
@@ -353,7 +415,10 @@ export class GestureEngine {
       }
       const tlen = Math.hypot(tvx, tvy);
       const tilt = tlen > 1e-6 ? tvy / tlen : 0;
-      const fistShape = ratios.every((r) => r < (tStay && this.tpTarget === 'volume' ? o.fistExit : o.fistEnter));
+      // fistShape for VOLUME: uses volFistEnter/volFistExit when set (WIN_TUNING loosens these independently of clutch).
+      // Falls back to fistEnter/fistExit (Mac default) when volFistEnter is 0.
+      const vfe = o.volFistEnter || o.fistEnter, vfx = o.volFistExit || o.fistExit;
+      const fistShape = [ri, rm, rr, rp].every((r) => r < (tStay && this.tpTarget === 'volume' ? vfx : vfe));
       const sCurl = tStay ? o.shakaCurlStay : o.shakaCurl, sExt = tStay ? o.shakaExtendStay : o.shakaExtend;
       const shakaShape = ri < sCurl && rm < sCurl && rr < sCurl && rp > sExt && rp > rr + 0.3;
       const tlenR = tlen / hs, atilt = Math.abs(tilt);
@@ -378,7 +443,7 @@ export class GestureEngine {
         atilt > volTiltThr && (keepVol || (rawOk(volTiltThr) && (rawTilt < 0) === (tilt < 0)));
       // Volume needs a formed fist first (held ~0.25 s), so a hand passing through poses can't trip it.
       if (volOn) {
-        const fistLoose = ratios.every((r) => r < o.fistExit);
+        const fistLoose = [ri, rm, rr, rp].every((r) => r < vfx);
         if (fistLoose && !this.pinched) {
           if (!this.volTuckSince) this.volTuckSince = t;
           if (t - this.volTuckSince >= o.volFistMs) this.volArmed = true;
@@ -436,11 +501,20 @@ export class GestureEngine {
         : ri > ext && rp > ext && rm < curl && rr < curl && Math.min(dI, dP) > th;
     };
     const rawKind = (this.pinched || thumbPose) ? null : poseOf('next') ? 'next' : poseOf('prev') ? 'prev' : null;
+    this.reelDbg = {
+      ri: +ri.toFixed(2), rm: +rm.toFixed(2), rr: +rr.toFixed(2), rp: +rp.toFixed(2),
+      nextOk: poseOf('next'), prevOk: poseOf('prev'), kind: this.reelKind,
+    };
     if (rawKind) {
       if (rawKind !== this.reelKind) { this.reelKind = rawKind; this.reelSince = t; this.reelFired = false; }
       this.reelLastSeen = t;
-    } else if (this.reelKind && t - this.reelLastSeen > o.reelDropMs) {
-      this.reelKind = null; this.reelSince = 0; this.reelFired = false;
+    } else if (this.reelKind) {
+      // While in the hold-to-confirm window, tolerate a dropout up to reelConfirmGraceMs before resetting.
+      // Once fired (reelFired) fall back to plain reelDropMs so the repeat scrolling reacts quickly.
+      const grace = (!this.reelFired && t - this.reelSince < o.reelHoldMs) ? o.reelConfirmGraceMs : 0;
+      if (t - this.reelLastSeen > Math.max(o.reelDropMs, grace)) {
+        this.reelKind = null; this.reelSince = 0; this.reelFired = false;
+      }
     }
     const reelPose = !!this.reelKind;
     let reelProgress = 0;
@@ -529,7 +603,8 @@ export class GestureEngine {
                 : frozen ? 'pinch' : 'point';
     return this._info(mode, {
       present: true, pinchD: dI, anchor: 'palm', anchorPt, knob: { target: this.tpTarget, dir: this.tpDir }, thumbDbg: this.thumbDbg,
-      reel: { pose: reelPose, kind: this.reelKind, state: this.reelFired ? 'done' : 'holding', progress: +reelProgress.toFixed(2) }
+      reel: { pose: reelPose, kind: this.reelKind, state: this.reelFired ? 'done' : 'holding', progress: +reelProgress.toFixed(2) },
+      reelDbg: this.reelDbg,
     });
   }
 }

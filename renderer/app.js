@@ -77,7 +77,7 @@ function applySettings() {
       pinchOpen: Math.max(DEFAULTS.pinchOpen, DEFAULTS.pinchClose * 1.6),
       pinchConfirmFrames: lowFpsMode ? 1 : DEFAULTS.pinchConfirmFrames,
       releaseConfirmFrames: lowFpsMode ? 1 : DEFAULTS.releaseConfirmFrames,
-      reelHoldMs: DEFAULTS.reelHoldMs,
+      // NOTE: reelHoldMs is intentionally NOT reset here so WIN_TUNING's reelHoldMs stays in effect.
       volumeEnabled: soundOn,
       brightnessEnabled: brightnessOn,
     });
@@ -1318,7 +1318,7 @@ async function start() {
 
 const MODE_LABEL = { 'no hand': 'No hand', point: 'Moving', pinch: 'Aiming', hold: 'Left Down', drag: 'Dragging', rhold: 'Right Click', scroll: 'Scrolling', reel: 'Reels', reelDone: 'Reel Done', clutch: 'Paused (Fist)', knob: 'Knob', volume: 'Volume', brightness: 'Brightness' };
 const MODE_COLOR = { pinch: '#ffd60a', hold: '#ff453a', drag: '#ff453a', rhold: '#0a84ff', scroll: '#0a84ff', knob: '#0a84ff', volume: '#0a84ff', brightness: '#ffd60a', reel: '#0a84ff', reelDone: '#30d158', clutch: '#9ca3af', point: '#30d158', 'no hand': '#6b7280' };
-let lastVideoTime = -1, lastThumbLog = 0;
+let lastVideoTime = -1, lastThumbLog = 0, lastReelLog = 0;
 
 let firstResultReady = false;
 let realFrameSeq = 0;
@@ -1782,7 +1782,7 @@ function updateWinStats(detectDt, now) {
 
   if (winCam.p95 >= 70 || winEnhancer?.active) winCam.darkSecs = 0;
   if (debugOverlay && activeView === 'live' && $('last')) {
-    $('last').textContent = `v1.0.44 · ${fps} fps (cam ${winCam.camFps}) · ${activeDelegate} ${avg.toFixed(0)}ms · ${expStr} · bri+${winCam.briSteps} · ${enhStr} · L${winCam.p5}/${winCam.rawLuma}/${winCam.p95}`;
+    $('last').textContent = `v1.0.45 · ${fps} fps (cam ${winCam.camFps}) · ${activeDelegate} ${avg.toFixed(0)}ms · ${expStr} · bri+${winCam.briSteps} · ${enhStr} · L${winCam.p5}/${winCam.rawLuma}/${winCam.p95}`;
   } else if (winCam.p95 < 70 && (!winEnhancer?.active || (winCam.p95 - winCam.p5) < 2) && ++winCam.darkSecs >= 4 && activeView === 'live' && $('last')) {
     $('last').textContent = 'Camera image is very dark. Turn on a light or face a window.';
   } else if (winStats.lowSecs >= 4 && activeView === 'live' && $('last')) {
@@ -1849,6 +1849,15 @@ function processFrame() {
       lastThumbLog = now;
       const td = info.thumbDbg;
       pushTimeline(`thumb: mode=${info.mode} ext=${td.ext} straight=${td.straight} tilt=${td.tilt} len=${td.len} fist=${+td.fist} shaka=${+td.shaka} armed=${+td.armed} volOk=${+td.volOk} briOk=${+td.briOk}`);
+    }
+    // Log reel diagnostic every 500ms when a hand is present and the pose is "close" (ri or rm > 1.0).
+    // This helps diagnose why reels aren't firing on Windows without cluttering the timeline constantly.
+    if (!isMacPlatform && info.reelDbg && now - lastReelLog > 500) {
+      const rd = info.reelDbg;
+      if (rd.ri > 1.0 || rd.rm > 1.0 || rd.rp > 1.0 || rd.kind) {
+        lastReelLog = now;
+        pushTimeline(`reel: mode=${info.mode} ri=${rd.ri} rm=${rd.rm} rr=${rd.rr} rp=${rd.rp} next=${+rd.nextOk} prev=${+rd.prevOk} kind=${rd.kind || '-'}`);
+      }
     }
     const kt = frameEvents.find((e) => e.type === 'knobTarget');
     if (kt) $('last').textContent = 'Active: ' + kt.target;
