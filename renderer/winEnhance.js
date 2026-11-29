@@ -34,8 +34,8 @@ void main() {
   }
   vec3 prev = texture(uPrev, vUv).rgb;
   float diff = length(curr - prev);
-  // Smooth static shot noise (0.35) while updating moving hand immediately (0.95)
-  float alpha = mix(0.35, 0.95, smoothstep(0.012, 0.05, diff));
+  // Lightly denoise static pixels (0.65); update any finger/hand motion immediately at 1.0 (zero ghosting)
+  float alpha = mix(0.65, 1.0, smoothstep(0.004, 0.018, diff));
   outColor = vec4(mix(prev, curr, alpha), 1.0);
 }`;
 
@@ -54,22 +54,25 @@ float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
 void main() {
   vec3 c = texture(uAccum, vUv).rgb;
 
-  // Gentle 5-tap edge-preserving spatial denoise to smooth 8-bit shot noise before gain
-  float lc = luma(c);
-  vec3 n0 = texture(uAccum, vUv + vec2( uTexel.x, 0.0)).rgb;
-  vec3 n1 = texture(uAccum, vUv + vec2(-uTexel.x, 0.0)).rgb;
-  vec3 n2 = texture(uAccum, vUv + vec2(0.0,  uTexel.y)).rgb;
-  vec3 n3 = texture(uAccum, vUv + vec2(0.0, -uTexel.y)).rgb;
-  float w0 = exp(-abs(luma(n0) - lc) * 24.0);
-  float w1 = exp(-abs(luma(n1) - lc) * 24.0);
-  float w2 = exp(-abs(luma(n2) - lc) * 24.0);
-  float w3 = exp(-abs(luma(n3) - lc) * 24.0);
-  vec3 denoised = (c + n0 * w0 + n1 * w1 + n2 * w2 + n3 * w3) / (1.0 + w0 + w1 + w2 + w3);
+  // Multi-radius local average for fast GPU local contrast (Retinex/CLAHE-like) so finger gaps & edges pop
+  vec2 r1 = uTexel * 3.0;
+  vec2 r2 = uTexel * 8.0;
+  vec3 localAvg = (
+    texture(uAccum, vUv + vec2( r1.x,  0.0)).rgb +
+    texture(uAccum, vUv + vec2(-r1.x,  0.0)).rgb +
+    texture(uAccum, vUv + vec2( 0.0,  r1.y)).rgb +
+    texture(uAccum, vUv + vec2( 0.0, -r1.y)).rgb +
+    texture(uAccum, vUv + vec2( r2.x,  r2.y)).rgb +
+    texture(uAccum, vUv + vec2(-r2.x,  r2.y)).rgb +
+    texture(uAccum, vUv + vec2( r2.x, -r2.y)).rgb +
+    texture(uAccum, vUv + vec2(-r2.x, -r2.y)).rgb
+  ) * 0.125;
 
-  // Proportional RGB gain + soft Reinhard shoulder + gamma:
-  // Preserves 100% natural color (never B&W, never green cast) and never clips highlights flat.
-  vec3 lifted = max(denoised - vec3(uBlack), 0.0) * uSpan;
-  vec3 soft = lifted / (1.0 + lifted * 0.40);
+  // Proportional RGB gain + local contrast boost + soft Reinhard shoulder + gamma
+  vec3 lifted = max(c - vec3(uBlack), 0.0) * uSpan;
+  vec3 detail = (c - localAvg) * uSpan * 0.85;
+  vec3 enhanced = max(lifted + detail, 0.0);
+  vec3 soft = enhanced / (1.0 + enhanced * 0.40);
   vec3 finalRgb = pow(clamp(soft, 0.0, 1.0), vec3(uGamma));
   outColor = vec4(finalRgb, 1.0);
 }`;
