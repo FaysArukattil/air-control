@@ -14,8 +14,7 @@
  *  Pass 2 — Zero-DCE Light Curve (runs entirely in GLSL, no neural-net weights needed)
  *    Applies the closed-form Zero-DCE formula 8 times with a per-frame α computed from
  *    the actual image luma:  LE(x) = x + α·x·(1 − x)
- *    α is negative (darkens highlights toward 0) so the curve lifts shadows while gently
- *    compressing bright regions — exactly what Apple's ISP tone curve does in hardware.
+ *    α is positive (brightens shadows while gently compressing bright regions).
  *    After 8 iterations the curve converges to: x_out = x_in · (1 + 8α·x_in^? ...) — see
  *    Zero-DCE paper (Guo et al. 2020).  Using a single globally-estimated α keeps GPU cost <1 ms.
  *
@@ -73,7 +72,7 @@ void main() {
 // ─── Pass 2: Zero-DCE Light Curve ───────────────────────────────────────────
 // Pure math — no neural-net weights. Alpha computed from mean luma.
 // Formula per iteration: LE(x) = x + α·x·(1 − x)
-// α < 0 lifts shadows (makes dark regions brighter) while compressing highlights.
+// α > 0 lifts shadows (makes dark regions brighter) while compressing highlights.
 // 8 iterations approximate the full Zero-DCE enhancement curve.
 const FS_ZDCE = `#version 300 es
 precision highp float;
@@ -221,7 +220,7 @@ export class WinLowLightEnhancer {
     this.darkB = 0;
     // Frame counter for warm-up (blend weight ramps from 1.0 → steadyWeight)
     this.frameCount = 0;
-    this.steadyWeight = 0.09;  // 1/0.09 ≈ 11-frame effective window → √11 ≈ 3.3× SNR
+    this.steadyWeight = 0.07;  // 1/0.07 ≈ 14-frame effective window → √14 ≈ 3.7× SNR
 
     this._init();
   }
@@ -407,15 +406,17 @@ export class WinLowLightEnhancer {
     //   α ≈ (targetOut - x_in) / (8 · x_in · (1 - x_in))  (linearised around x_in)
     // We also apply a linear pre-gain to bring rawLuma < 25 into range first.
     const signalMean = Math.max((rawLuma / 255) - this.darkG, 0.008);
-    // Pre-gain: lift very dark frames to ~0.08 before the curve (curve works best > 0.05)
-    const preGain = Math.min(10.0, Math.max(1.0, 0.08 / signalMean));
+    // Pre-gain: lift very dark frames to ~0.20 normalised before the curve.
+    // At rawLuma=12 → preGain≈4.3×; at rawLuma=24 → preGain≈2.1×; at rawLuma=60 → 1.0× (no gain).
+    const preGain = Math.min(12.0, Math.max(1.0, 0.20 / signalMean));
     const xIn = Math.min(signalMean * preGain, 0.95);
-    // Solve for α so that after 8 iterations output ≈ 0.55
-    // Clamp alpha to [-0.95, -0.05] to avoid instability
-    const targetOut = 0.55;
+    // Zero-DCE: LE(x) = x + α·x·(1−x). α > 0 brightens, α < 0 darkens.
+    // Solve for α to map xIn → targetOut after 8 iterations (linearised approximation).
+    // Clamp to [0.05, 0.95] — always positive since we are always brightening dark frames.
+    const targetOut = 0.60;
     const denom = 8 * xIn * (1 - xIn);
-    const alphaRaw = denom > 0.001 ? (targetOut - xIn) / denom : -0.60;
-    const zdceAlpha = Math.min(-0.05, Math.max(-0.95, alphaRaw));
+    const alphaRaw = denom > 0.001 ? (targetOut - xIn) / denom : 0.60;
+    const zdceAlpha = Math.min(0.95, Math.max(0.05, alphaRaw));
 
     // ── Upload current frame to GPU ──────────────────────────────────────────
     gl.bindVertexArray(this.vao);
