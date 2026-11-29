@@ -62,10 +62,10 @@ void main() {
   vec3 prev = texture(uPrev, vUv).rgb;
   float diff = length(curr - prev);
   // Motion-adaptive: use heavy accumulation on static background, fast update on hand movement.
-  // The diff threshold is in linear [0,1] space on the dark-calibrated frame.
-  // 0.012 ≈ 3/255 — covers 1-bit quantization noise between static frames.
-  // 0.06  ≈ 15/255 — covers any real finger movement.
-  float alpha = mix(uWeight, 0.95, smoothstep(0.012, 0.06, diff));
+  // Diff is on the dark-calibrated linear signal (values ~0.02–0.10 in a dim room).
+  // 0.004 ≈ 1/255 — just above single-pixel quantization noise.
+  // 0.018 ≈ 4-5/255 — any real finger movement easily exceeds this.
+  float alpha = mix(uWeight, 0.98, smoothstep(0.004, 0.018, diff));
   outColor = vec4(mix(prev, curr, alpha), 1.0);
 }`;
 
@@ -103,8 +103,10 @@ void main() {
   outColor = vec4(c, 1.0);
 }`;
 
-// ─── Pass 3: 5-tap Bilateral Denoise + Reinhard shoulder ────────────────────
+// ─── Pass 3: 5-tap Bilateral Denoise + WB correction + Reinhard shoulder ──────
 // Smooths residual grain from gain/curve, keeps finger edges crisp.
+// White-balance correction (R×1.08, G×0.86, B×1.06) cancels the typical warm-indoor /
+// webcam green-channel bias that gets amplified by the extreme gain stage.
 const FS_DENOISE = `#version 300 es
 precision mediump float;
 uniform sampler2D uIn;
@@ -132,6 +134,8 @@ void main() {
     wSum += w;
   }
   vec3 d = sum / wSum;
+  // White-balance: boost R and B, reduce G to remove green-cast amplified by gain
+  d *= vec3(1.08, 0.86, 1.06);
   // Soft Reinhard shoulder prevents clipping bright highlights
   d = d / (1.0 + d * 0.35);
   outColor = vec4(clamp(d, 0.0, 1.0), 1.0);
@@ -369,23 +373,19 @@ export class WinLowLightEnhancer {
     if (this.w !== w || this.h !== h) this._resize(w, h);
 
     // ── Dark calibration ─────────────────────────────────────────────────────
-    // Estimate per-channel dark current from p5. The camera's raw dark current has
-    // a green bias (Bayer sensor noise — green channel has 2× pixels per quad).
-    // We model it as: darkG ≈ p5*1.15, darkR ≈ p5*0.90, darkB ≈ p5*0.95.
-    // These are rough but sufficient to remove the green tint from amplified dark frames.
+    // The camera's video output is already demosaiced by the driver ISP, so the
+    // per-channel dark current is roughly equal across R/G/B.  Using asymmetric
+    // coefficients (the old 0.90/1.15/0.95 multipliers) over-subtracts green before
+    // the extreme gain stage, which is exactly what CAUSES the green tint.
+    // Fix: equal subtraction for all channels.  The residual camera colour cast is
+    // then corrected by a fixed white-balance step in the denoise shader.
     const p5n = p5 / 255;
-    const darkRtgt = Math.max(0, p5n * 0.90 - 0.004);
-    const darkGtgt = Math.max(0, p5n * 1.15 - 0.004);  // green Bayer bias
-    const darkBtgt = Math.max(0, p5n * 0.95 - 0.004);
+    const darkOffset = Math.max(0, p5n - 0.004);
     if (this.firstFrame) {
-      this.darkR = darkRtgt;
-      this.darkG = darkGtgt;
-      this.darkB = darkBtgt;
+      this.darkR = this.darkG = this.darkB = darkOffset;
     } else {
-      const dk = 0.10;  // dark calibration EMA — slow to avoid overcorrection
-      this.darkR = this.darkR * (1 - dk) + darkRtgt * dk;
-      this.darkG = this.darkG * (1 - dk) + darkGtgt * dk;
-      this.darkB = this.darkB * (1 - dk) + darkBtgt * dk;
+      const dk = 0.10;
+      this.darkR = this.darkG = this.darkB = this.darkR * (1 - dk) + darkOffset * dk;
     }
 
     // ── Temporal blend weight ────────────────────────────────────────────────
@@ -396,24 +396,19 @@ export class WinLowLightEnhancer {
                  : this.steadyWeight;
 
     // ── Zero-DCE alpha ───────────────────────────────────────────────────────
-    // After dark subtraction the signal mean is ~ (rawLuma/255 - darkG).
-    // We want the 8-iteration Zero-DCE curve to map that mean to ~0.55 (mid-grey
-    // for good hand/skin visibility). We analytically solve for α.
+    // After dark subtraction the signal mean is ~ (rawLuma/255 - darkOffset).
+    // We want the 8-iteration Zero-DCE curve to map that mean to targetOut (before
+    // the Reinhard shoulder in the denoise shader).
     //
-    // One iteration: y = x + α·x·(1−x) = x·(1 + α·(1−x))
-    // For 8 iterations the closed-form is complex; empirically a good approximation is:
-    //   targetOut ≈ 0.55
-    //   α ≈ (targetOut - x_in) / (8 · x_in · (1 - x_in))  (linearised around x_in)
-    // We also apply a linear pre-gain to bring rawLuma < 25 into range first.
+    // Linearised approximation: α ≈ (targetOut - xIn) / (8·xIn·(1−xIn))
+    // Pre-gain first lifts the dark signal into the range the curve works well in.
     const signalMean = Math.max((rawLuma / 255) - this.darkG, 0.008);
-    // Pre-gain: lift very dark frames to ~0.20 normalised before the curve.
-    // At rawLuma=12 → preGain≈4.3×; at rawLuma=24 → preGain≈2.1×; at rawLuma=60 → 1.0× (no gain).
+    // Pre-gain: at rawLuma=12 → ≈4.76×; at rawLuma=24 → ≈2.1×; at rawLuma=60 → 1.0×
     const preGain = Math.min(12.0, Math.max(1.0, 0.20 / signalMean));
     const xIn = Math.min(signalMean * preGain, 0.95);
-    // Zero-DCE: LE(x) = x + α·x·(1−x). α > 0 brightens, α < 0 darkens.
-    // Solve for α to map xIn → targetOut after 8 iterations (linearised approximation).
-    // Clamp to [0.05, 0.95] — always positive since we are always brightening dark frames.
-    const targetOut = 0.60;
+    // Target 0.72 pre-shoulder: after Reinhard (x/(1+0.35x)) → ~0.58 (148/255) final.
+    // This is bright enough for consistent BlazePalm detection.
+    const targetOut = 0.72;
     const denom = 8 * xIn * (1 - xIn);
     const alphaRaw = denom > 0.001 ? (targetOut - xIn) / denom : 0.60;
     const zdceAlpha = Math.min(0.95, Math.max(0.05, alphaRaw));
