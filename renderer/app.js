@@ -1169,7 +1169,11 @@ function ensureTracker() {
       }
       video.srcObject = stream;
       await video.play();
-      // Windows: lock explicit <=33ms exposureTime + max hardware gain at init so AEP doesn't drop FPS to 8-16.
+      // Windows webcams keep the LAST exposure / white-balance state they were given: the driver owns it, not the app.
+      // The old code forced manual exposure with a short shutter at every start (and never undid it), which leaves many
+      // cameras near-black because they do not raise gain in manual mode, and it can stay that way across restarts.
+      // So always start from the camera's own AUTO exposure. Anything stronger only happens later, and only if the
+      // measured camera frame rate proves auto exposure is the thing slowing it down (see tuneWinCamera).
       if (!isMacPlatform) {
         try {
           winTrack = stream.getVideoTracks()[0];
@@ -1177,31 +1181,12 @@ function ensureTracker() {
           camInfo = `${st.width || 0}x${st.height || 0}@${Math.round(st.frameRate || 0)}`;
           winCaps = winTrack.getCapabilities?.() || {};
           winCam.settledAt = performance.now();
-          if (winCaps.brightness && typeof st.brightness === 'number') {
-            const bMin = winCaps.brightness.min ?? 0, bMax = winCaps.brightness.max ?? 255;
-            if (st.brightness >= bMin + 0.65 * (bMax - bMin)) {
-              await winTrack.applyConstraints({ advanced: [{ brightness: snapCap(winCaps.brightness, (bMin + bMax) / 2) }] });
-            }
-          }
-          if (winCaps.exposureMode?.includes('manual') && winCaps.exposureTime) {
-            await tryWinConstraint({ exposureMode: 'manual' });
-            const expTarget = snapCap(winCaps.exposureTime, 333);
-            await tryWinConstraint({ exposureTime: expTarget });
-            if (winCaps.exposureCompensation) {
-              await tryWinConstraint({ exposureCompensation: snapCap(winCaps.exposureCompensation, winCaps.exposureCompensation.max) });
-            }
-            const afterSt = winTrack.getSettings?.() || {};
-            if (afterSt.exposureMode === 'manual') {
-              winCam.mode = 'manual';
-              winCam.expTarget = afterSt.exposureTime ?? expTarget;
-            }
-          } else if (winCaps.exposureMode?.includes('continuous')) {
-            await tryWinConstraint({ exposureMode: 'continuous' });
-            if (winCaps.exposureCompensation) {
-              await tryWinConstraint({ exposureCompensation: snapCap(winCaps.exposureCompensation, winCaps.exposureCompensation.max) });
-            }
-          }
-        } catch { /* Driver doesn't expose exposureMode — skip silently */ }
+          if (winCaps.exposureMode?.includes('continuous')) await tryWinConstraint({ exposureMode: 'continuous' });
+          if (winCaps.whiteBalanceMode?.includes('continuous')) await tryWinConstraint({ whiteBalanceMode: 'continuous' });
+          await restoreBrightnessBase();               // undo a brightness boost a previous run left in the driver
+          winCam.mode = 'auto';
+          startCamFpsCounter();
+        } catch { /* Driver doesn't expose these controls: nothing to reset */ }
       }
       if (PERF) rPerf('camera stream started', `dt=${Math.round(performance.now() - tC0)}ms`);
     })();
@@ -1253,7 +1238,16 @@ const winCam = {
   lut: null, mode: 'auto', expTarget: null, lowAutoSecs: 0,
   tunedAt: 0, settledAt: 0, tunerBusy: false, tunedFinal: false,
   tried720: false, switched720: false, lumaSeq: 0,
+  camFps: 0, trial720: '', manualAt: 0, baseCamFps: 0, verified: false, giveUp: false, briSteps: 0, gainEma: null, darkSecs: 0,
 };
+// True camera delivery rate, counted from the video element itself, so it is not confused with a slow model.
+let camFrameCount = 0, camCounterOn = false;
+function startCamFpsCounter() {
+  if (camCounterOn || !video.requestVideoFrameCallback) return;
+  camCounterOn = true;
+  const cb = () => { camFrameCount++; video.requestVideoFrameCallback(cb); };
+  video.requestVideoFrameCallback(cb);
+}
 const winStats = { t0: performance.now(), frames: 0, detSum: 0, lowSecs: 0, shownHint: false };
 
 function snapCap(cap, v) {
@@ -1272,35 +1266,25 @@ async function tryWinConstraint(obj) {
   }
 }
 
-function updateWinLift(mean, p5, p95) {
-  // Use plain CSS brightness() on the video element — cannot cause grey wash.
-  // CSS brightness(N) multiplies all channels by N and clamps at 255; highlights
-  // go white, not grey. The LUT mirrors the same multiplier for MediaPipe detection.
-  let newFilter = '', newScale = 1.0;
-  if (mean < 70) {
-    newFilter = 'brightness(4.0) contrast(1.4)';
-    newScale = 4.0;
-  } else if (mean < 110) {
-    newFilter = 'brightness(2.8) contrast(1.25)';
-    newScale = 2.8;
-  } else if (mean < 155) {
-    newFilter = 'brightness(1.8) contrast(1.12)';
-    newScale = 1.8;
-  }
-
-  if (video.style.filter !== newFilter) video.style.filter = newFilter;
-
-  const shouldEnable = newScale > 1.05;
-  if (shouldEnable !== winCam.liftActive || Math.abs(winCam.scale - newScale) > 0.25) {
-    winCam.liftActive = shouldEnable;
-    winCam.scale = newScale;
-    winCam.appliedScale = newScale;
-    if (shouldEnable) {
-      // Build matching LUT so MediaPipe detection sees the same brightness boost
+// Software brightening for a dark webcam picture (display + what the hand model sees). Continuous instead of three
+// fixed jumps: shadows are lifted with a gentle curve first, then a smoothed gain brings the average to a target.
+const LIFT_TARGET = 115;
+const liftCurve = (i) => 255 * Math.pow(i / 255, 0.8);
+function updateWinLift(mean) {
+  const lifted = Math.max(liftCurve(Math.max(mean, 4)), 1);
+  const want = mean >= 150 ? 1 : Math.min(5, Math.max(1, LIFT_TARGET / lifted));
+  winCam.gainEma = winCam.gainEma == null ? want : winCam.gainEma * 0.75 + want * 0.25;   // smoothed: no pumping
+  const g = Math.round(winCam.gainEma * 4) / 4;                                           // quantised: LUT rebuilt only on real change
+  const enable = g > 1.1;
+  const filter = enable ? `brightness(${g.toFixed(2)}) contrast(1.08)` : '';
+  if (video.style.filter !== filter) video.style.filter = filter;
+  if (enable !== winCam.liftActive || Math.abs(winCam.scale - g) > 0.2) {
+    winCam.liftActive = enable;
+    winCam.scale = g;
+    winCam.appliedScale = g;
+    if (enable) {
       const lut = winCam.lut || (winCam.lut = new Uint8Array(256));
-      for (let i = 0; i < 256; i++) {
-        lut[i] = Math.min(255, Math.round(i * newScale));
-      }
+      for (let i = 0; i < 256; i++) lut[i] = Math.min(255, Math.round(liftCurve(i) * g));
     } else {
       winCam.lut = null;
     }
@@ -1322,57 +1306,107 @@ function measureWinLuma() {
   winCam.rawLuma = Math.round(sum / n);
   winCam.p5 = lumaSamples[Math.floor(n * 0.05)];
   winCam.p95 = lumaSamples[Math.floor(n * 0.95)];
-  updateWinLift(winCam.rawLuma, winCam.p5, winCam.p95);
+  updateWinLift(winCam.rawLuma);
 }
 
+// The camera driver (not this app) remembers brightness / exposure between runs, so anything we change must be undone.
+const BRI_KEY = 'air-control-cam-bri-v1';
+function rememberBrightnessBase(v) {
+  try { if (!localStorage.getItem(BRI_KEY)) localStorage.setItem(BRI_KEY, JSON.stringify({ id: winTrack?.getSettings?.().deviceId || '', base: v })); } catch { }
+}
+async function restoreBrightnessBase() {
+  try {
+    const raw = localStorage.getItem(BRI_KEY); if (!raw) return;
+    const { id, base } = JSON.parse(raw);
+    localStorage.removeItem(BRI_KEY);
+    if (winCaps?.brightness && typeof base === 'number' && (!id || id === winTrack?.getSettings?.().deviceId)) await tryWinConstraint({ brightness: base });
+  } catch { }
+}
+async function revertWinToAuto(giveUp) {
+  await tryWinConstraint({ exposureMode: 'continuous' });
+  await restoreBrightnessBase();
+  winCam.mode = 'auto'; winCam.expTarget = null; winCam.briSteps = 0; winCam.verified = false; winCam.giveUp = giveUp;
+}
+// leaving the app must not leave the camera dark for other apps (Zoom, Teams, ...)
+window.addEventListener('pagehide', () => { try { if (winTrack && winCam.mode === 'manual') { winTrack.applyConstraints({ advanced: [{ exposureMode: 'continuous' }] }); } } catch { } });
+
 async function tuneWinCamera(fps, now) {
-  if (!winTrack || !winCaps || winCam.tunerBusy || winCam.tunedFinal) return;
-  if (now - winCam.settledAt < 1200 || now - winCam.tunedAt < 1800) return;
+  if (!winTrack || !winCaps || winCam.tunerBusy) return;
+  if (now - winCam.settledAt < 1500 || now - winCam.tunedAt < 2200) return;
+  const camFps = winCam.camFps;
+  if (!(camFps > 0)) return;                                     // camera rate unknown: change nothing
+  const canManual = !!(winCaps.exposureMode?.includes('manual') && winCaps.exposureTime);
+  const camSizeInfo = () => { const st = winTrack.getSettings?.() || {}; camInfo = `${st.width || 0}x${st.height || 0}@${Math.round(st.frameRate || 0)}`; };
+  const busy = async (fn) => { winCam.tunerBusy = true; try { await fn(); } catch { } finally { winCam.tunedAt = performance.now(); winCam.tunerBusy = false; } };
 
-  if (fps >= 18) { winCam.lowAutoSecs = 0; return; }
-  if (fps <= 0) return;
-
-  winCam.lowAutoSecs++;
-  if (winCam.lowAutoSecs < 2) return;
-
-  // Step 1: briefly try 720p (some laptop cams use 30fps MJPG at 720p vs 7.5fps YUY2 at 480p)
-  if (!winCam.tried720 && winCaps.width?.max >= 1280) {
-    winCam.tried720 = true;
-    winCam.lowAutoSecs = 0;
-    winCam.tunerBusy = true;
-    try {
-      await winTrack.applyConstraints({ width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } });
-      winCam.switched720 = true;
-      const st = winTrack.getSettings?.() || {};
-      camInfo = `${st.width || 0}x${st.height || 0}@${Math.round(st.frameRate || 0)}`;
-    } catch { /* 720p switch unsupported */ }
-    finally {
-      winCam.tunedAt = performance.now();
-      winCam.tunerBusy = false;
+  if (winCam.mode === 'auto') {
+    // Judge the 720p trial from the previous round.
+    if (winCam.trial720 === 'pending') {
+      winCam.trial720 = 'done';
+      if (camFps >= 24) { winCam.lowAutoSecs = 0; return; }       // 720p fixed the frame rate: keep it
+      await busy(async () => {
+        try { await winTrack.applyConstraints({ width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30, min: 15, max: 30 } }); } catch { }
+        winCam.switched720 = false; camSizeInfo();
+      });
+      return;
     }
+    if (camFps >= 24 || winCam.giveUp) { winCam.lowAutoSecs = 0; return; }   // camera delivers in auto: leave exposure alone
+    if (++winCam.lowAutoSecs < 3) return;                                      // wait for 3 slow seconds, not a blip
+    winCam.lowAutoSecs = 0;
+
+    // Step 1: some laptop cameras only deliver 30 fps at 720p (MJPEG) and 7-15 fps at 480p (YUY2).
+    if (!winCam.tried720 && winCaps.width?.max >= 1280) {
+      winCam.tried720 = true; winCam.trial720 = 'pending';
+      await busy(async () => {
+        await winTrack.applyConstraints({ width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } });
+        winCam.switched720 = true; camSizeInfo();
+      });
+      return;
+    }
+
+    // Step 2: auto exposure is stretching the shutter past the frame time, which halves the frame rate in dim light.
+    // Cap the shutter just under one frame (29 ms at 30 fps). Brightness is then recovered below, not by a longer shutter.
+    if (!canManual) return;
+    winCam.baseCamFps = camFps;
+    await busy(async () => {
+      await tryWinConstraint({ exposureMode: 'manual' });
+      const exp = snapCap(winCaps.exposureTime, 290);
+      await tryWinConstraint({ exposureTime: exp });
+      const after = winTrack.getSettings?.() || {};
+      if (after.exposureMode === 'manual') {
+        winCam.mode = 'manual'; winCam.expTarget = after.exposureTime ?? exp;
+        winCam.manualAt = performance.now(); winCam.verified = false;
+      }
+    });
     return;
   }
 
-  // Step 2: revert to 640x480 if 720p didn't help, and lock manual 25ms shutter + hardware gain
-  winCam.tunedFinal = true;
-  if (winCaps.exposureMode?.includes('manual') && winCaps.exposureTime) {
-    winCam.tunerBusy = true;
-    try {
-      if (winCam.switched720) {
-        try { await winTrack.applyConstraints({ width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30, min: 15, max: 30 } }); } catch { }
-        winCam.switched720 = false;
-      }
-      await tryWinConstraint({ exposureMode: 'manual' });
-      const exp = snapCap(winCaps.exposureTime, 250);
-      await tryWinConstraint({ exposureTime: exp });
-      if (winCaps.exposureCompensation) {
-        await tryWinConstraint({ exposureCompensation: snapCap(winCaps.exposureCompensation, winCaps.exposureCompensation.max) });
-      }
-      winCam.mode = 'manual';
-      winCam.expTarget = exp;
-      winCam.lowAutoSecs = 0;
-      winCam.tunedAt = performance.now();
-    } finally { winCam.tunerBusy = false; }
+  // ---- manual shutter is active ----
+  // Did locking the shutter actually buy frame rate? If not, auto exposure was the better picture: go back to it for good.
+  if (!winCam.verified && now - winCam.manualAt > 3500) {
+    winCam.verified = true;
+    if (camFps < winCam.baseCamFps + 4) {
+      await busy(() => revertWinToAuto(true));
+      return;
+    }
+  }
+  // Room got brighter: a shutter locked for a dim room would now over-expose. Auto exposure is fast again, so go back to it.
+  if (winCam.verified && winCam.rawLuma > 185) {
+    await busy(() => revertWinToAuto(false));
+    return;
+  }
+  // The short shutter made the picture dark: win brightness back with the camera's own brightness control
+  // (no frame-rate cost) in a few small steps; the software lift covers whatever is left.
+  if (winCam.verified && winCaps.brightness && winCam.rawLuma < 90 && winCam.briSteps < 5) {
+    const c = winCaps.brightness, cur = winTrack.getSettings?.().brightness ?? (((c.min ?? 0) + (c.max ?? 255)) / 2);
+    const step = c.step || 1, span = (c.max ?? 255) - (c.min ?? 0);
+    if (cur < (c.max ?? 255) - step) {
+      rememberBrightnessBase(cur);
+      await busy(async () => {
+        if (await tryWinConstraint({ brightness: snapCap(c, Math.min(c.max ?? 255, cur + span * 0.12)) })) winCam.briSteps++;
+        else winCam.briSteps = 99;                                                 // control not adjustable: stop trying
+      });
+    }
   }
 }
 
@@ -1415,8 +1449,9 @@ function updateWinStats(detectDt, now) {
   const dtSec = (now - winStats.t0) / 1000;
   const fps = Math.round(winStats.frames / dtSec);
   const avg = winStats.frames ? winStats.detSum / winStats.frames : 0;
+  winCam.camFps = Math.round(camFrameCount / dtSec); camFrameCount = 0;
   window.__air = {
-    fps, detectAvgMs: +avg.toFixed(1), delegate: activeDelegate, cam: camInfo, lowFpsMode,
+    fps, camFps: winCam.camFps, detectAvgMs: +avg.toFixed(1), delegate: activeDelegate, cam: camInfo, lowFpsMode, briSteps: winCam.briSteps,
     expMode: winCam.mode, expTarget: winCam.expTarget, rawLuma: winCam.rawLuma,
     p5: winCam.p5, p95: winCam.p95, scale: +winCam.scale.toFixed(2),
   };
@@ -1434,9 +1469,12 @@ function updateWinStats(detectDt, now) {
     lowFpsMode = false;
     applySettings();
   }
+  if (winCam.p95 >= 70) winCam.darkSecs = 0;
   if (debugOverlay && activeView === 'live' && $('last')) {
     const expStr = winCam.mode === 'manual' ? `exp:${winCam.expTarget}` : 'auto';
-    $('last').textContent = `${fps} fps · ${activeDelegate} ${avg.toFixed(0)}ms · ${expStr} · L${winCam.p5}/${winCam.rawLuma}/${winCam.p95}`;
+    $('last').textContent = `${fps} fps (cam ${winCam.camFps}) · ${activeDelegate} ${avg.toFixed(0)}ms · ${expStr} · bri+${winCam.briSteps} · lift x${winCam.scale.toFixed(2)} · L${winCam.p5}/${winCam.rawLuma}/${winCam.p95}`;
+  } else if (winCam.p95 < 70 && ++winCam.darkSecs >= 4 && activeView === 'live' && $('last')) {
+    $('last').textContent = 'Camera image is very dark. Turn on a light or face a window.';
   } else if (winStats.lowSecs >= 4 && activeView === 'live' && $('last')) {
     winStats.shownHint = true;
     $('last').textContent = avg < 35
