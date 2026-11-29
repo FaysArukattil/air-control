@@ -461,6 +461,79 @@ ipcMain.handle('copy-text', (_e, text) => {
   clipboard.writeText(String(text ?? ''));
   return true;
 });
+
+// Windows UVC webcams default AutoExposurePriority=1 (Low-Light Compensation), which drops FPS to ~7.5
+// in dim rooms while keeping auto-gain ON. Setting property 19 (AutoExposurePriority) = 0 via DirectShow
+// IAMCameraControl keeps Auto Exposure + Auto Analog Gain active while locking FPS near 30, matching
+// the native Windows Camera app without crushing shadows like manual shutter does.
+ipcMain.handle('win-unlock-cam-fps', async () => {
+  if (process.platform !== 'win32') return { skipped: true };
+  const ps = `
+Add-Type -TypeDefinition @"
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
+
+public class WinCamFix {
+  [ComImport, Guid("62BE5D10-60EB-11d0-BD3B-00A0C911CE86")]
+  class SystemDeviceEnum {}
+
+  [ComImport, Guid("29840822-5B84-11D0-BD3B-00A0C911CE86"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface ICreateDevEnum {
+    [PreserveSig] int CreateClassEnumerator([In] ref Guid pType, [Out] out IEnumMoniker ppEnum, [In] int dwFlags);
+  }
+
+  [ComImport, Guid("C6E13370-30AC-11d0-A18C-00A0C9118956"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IAMCameraControl {
+    [PreserveSig] int GetRange(int Property, out int pMin, out int pMax, out int pDelta, out int pDefault, out int pCapsFlags);
+    [PreserveSig] int Set(int Property, int lValue, int Flags);
+    [PreserveSig] int Get(int Property, out int lValue, out int pFlags);
+  }
+
+  public static string UnlockAll() {
+    var cat = new Guid("860BB310-5D01-11d0-BD3B-00A0C911860B");
+    var iidFilter = new Guid("56a86895-0ad4-11ce-b03a-0020af0ba770");
+    var devEnum = (ICreateDevEnum)(new SystemDeviceEnum());
+    IEnumMoniker enumMon;
+    int hr = devEnum.CreateClassEnumerator(ref cat, out enumMon, 0);
+    if (hr != 0 || enumMon == null) return "no-devices:" + hr;
+    var mons = new IMoniker[1];
+    var results = new List<string>();
+    int idx = 0;
+    while (enumMon.Next(1, mons, IntPtr.Zero) == 0 && mons[0] != null) {
+      object filterObj = null;
+      try {
+        mons[0].BindToObject(null, null, ref iidFilter, out filterObj);
+        var cam = filterObj as IAMCameraControl;
+        if (cam != null) {
+          int curVal = -1, curFlags = 0;
+          int hrGet = cam.Get(19, out curVal, out curFlags);
+          int hrExp = cam.Set(4, 0, 1);   // Exposure = Auto (1)
+          int hrSet = cam.Set(19, 0, 2);  // AutoExposurePriority = 0, Manual flag (2)
+          if (hrSet != 0) hrSet = cam.Set(19, 0, 1);
+          results.Add("cam" + idx + ":get=" + hrGet + "(" + curVal + "),exp=" + hrExp + ",set=" + hrSet);
+        } else {
+          results.Add("cam" + idx + ":no-camctrl");
+        }
+      } catch (Exception ex) {
+        results.Add("cam" + idx + ":err=" + ex.Message);
+      } finally {
+        if (filterObj != null) Marshal.ReleaseComObject(filterObj);
+        Marshal.ReleaseComObject(mons[0]);
+      }
+      idx++;
+    }
+    Marshal.ReleaseComObject(enumMon);
+    return string.Join(";", results.ToArray());
+  }
+}
+"@
+[WinCamFix]::UnlockAll()
+`.trim();
+  const out = await sh('powershell', ['-NoProfile', '-STA', '-Command', ps]);
+  return { ok: true, detail: (out || '').trim() };
+});
 ipcMain.on('pin', (_e, v) => win && win.setAlwaysOnTop(!!v, process.platform === 'darwin' ? 'floating' : 'normal'));
 ipcMain.on('open-external', (_e, url) => { if (typeof url === 'string' && /^https:\/\//.test(url)) shell.openExternal(url); });
 ipcMain.on('tracking-active', (_e, active) => {

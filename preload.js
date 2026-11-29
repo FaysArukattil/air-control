@@ -5,6 +5,7 @@ contextBridge.exposeInMainWorld('air', {
 	setReelMode: (m) => ipcRenderer.send('reel-mode', m),
 	saveLog: (name, text) => ipcRenderer.invoke('save-log', name, text),
 	copyText: (text) => ipcRenderer.invoke('copy-text', text),
+	winUnlockCamFps: () => ipcRenderer.invoke('win-unlock-cam-fps'),
 	setPinned: (v) => ipcRenderer.send('pin', v),
 	openExternal: (url) => ipcRenderer.send('open-external', url),
 	setTrackingActive: (active) => ipcRenderer.send('tracking-active', !!active),

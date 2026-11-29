@@ -1308,7 +1308,7 @@ const winCam = {
   lut: null, mode: 'auto', expTarget: null, lowAutoSecs: 0,
   tunedAt: 0, settledAt: 0, tunerBusy: false, tunedFinal: false,
   tried720: false, switched720: false, lumaSeq: 0,
-  camFps: 0, trial720: '', manualAt: 0, baseCamFps: 0, verified: false, giveUp: false, briSteps: 0, gainEma: null, darkSecs: 0, expStepped: false, flatSecs: 0,
+  camFps: 0, trial720: '', triedUvcUnlock: false, tried320: false, trial320: '', manualAt: 0, baseCamFps: 0, verified: false, giveUp: false, briSteps: 0, gainEma: null, darkSecs: 0, expStepped: false, flatSecs: 0,
   // Stage-1 diagnostic: each decision tuneWinCamera() makes is appended here (capped at 30 entries).
   tuneLog: [],
 };
@@ -1411,7 +1411,7 @@ async function restoreBrightnessBase() {
 async function revertWinToAuto(giveUp) {
   await tryWinConstraint({ exposureMode: 'continuous' });
   await restoreBrightnessBase();
-  winCam.mode = 'auto'; winCam.expTarget = null; winCam.briSteps = 0; winCam.verified = false; winCam.expStepped = false; winCam.flatSecs = 0; winCam.giveUp = giveUp;
+  winCam.mode = 'auto'; winCam.expTarget = null; winCam.briSteps = 0; winCam.verified = false; winCam.expStepped = false; winCam.flatSecs = 0; winCam.gainEma = 1.0; winCam.giveUp = giveUp;
 }
 // leaving the app must not leave the camera dark for other apps (Zoom, Teams, ...)
 window.addEventListener('pagehide', () => { try { if (winTrack && winCam.mode === 'manual') { winTrack.applyConstraints({ advanced: [{ exposureMode: 'continuous' }] }); } } catch { } });
@@ -1444,9 +1444,31 @@ async function tuneWinCamera(fps, now) {
       });
       return;
     }
+    // Judge the 320x240 trial from the previous round.
+    if (winCam.trial320 === 'pending') {
+      winCam.trial320 = 'done';
+      if (camFps >= 18) { winCam.lowAutoSecs = 0; tlog('320p-ok', { camFps }); return; }
+      tlog('320p-failed-revert', { camFps });
+      await busy(async () => {
+        try { await winTrack.applyConstraints({ width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30, min: 15, max: 30 } }); } catch { }
+        camSizeInfo();
+      });
+      return;
+    }
     if (camFps >= 24 || winCam.giveUp) { winCam.lowAutoSecs = 0; return; }   // camera delivers in auto: leave exposure alone
     if (++winCam.lowAutoSecs < 3) return;                                      // wait for 3 slow seconds, not a blip
     winCam.lowAutoSecs = 0;
+
+    // Step 0: Disable UVC AutoExposurePriority (Low-Light Compensation) via DirectShow IAMCameraControl.
+    // This keeps Auto Exposure + Auto Analog Gain active (bright picture) while locking FPS near 30!
+    if (!winCam.triedUvcUnlock && bridge.winUnlockCamFps) {
+      winCam.triedUvcUnlock = true;
+      await busy(async () => {
+        const res = await bridge.winUnlockCamFps();
+        tlog('uvc-unlock', res || {});
+      });
+      return;
+    }
 
     // Step 1: some laptop cameras only deliver 30 fps at 720p (MJPEG) and 7-15 fps at 480p (YUY2).
     if (!winCam.tried720 && winCaps.width?.max >= 1280) {
@@ -1455,6 +1477,17 @@ async function tuneWinCamera(fps, now) {
       await busy(async () => {
         await winTrack.applyConstraints({ width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } });
         winCam.switched720 = true; camSizeInfo();
+      });
+      return;
+    }
+
+    // Step 1b: try 320x240@30 (MediaPipe only needs 224x224; lower resolution can unlock higher USB/UVC FPS).
+    if (!winCam.tried320) {
+      winCam.tried320 = true; winCam.trial320 = 'pending';
+      tlog('try-320p');
+      await busy(async () => {
+        await winTrack.applyConstraints({ width: { ideal: 320 }, height: { ideal: 240 }, frameRate: { ideal: 30 } });
+        camSizeInfo();
       });
       return;
     }
@@ -1501,14 +1534,6 @@ async function tuneWinCamera(fps, now) {
             winCam.briSteps = 99;   // driver doesn't allow it: stop trying
             tlog('bri-not-adjustable');
           }
-        }
-        // Also boost contrast to max so hardware ISP stretches dim sensor signal before 8-bit quantization
-        if (winCaps.contrast) {
-          const cc = winCaps.contrast;
-          const curCon = winTrack.getSettings?.().contrast ?? ((cc.min ?? 0) + (cc.max ?? 100)) / 2;
-          rememberContrastBase(curCon);
-          const conOk = await tryWinConstraint({ contrast: snapCap(cc, cc.max ?? 100) });
-          tlog('contrast-max', { max: cc.max, conOk });
         }
         // Also boost exposureCompensation if available (raises analog gain without slowing shutter)
         if (winCaps.exposureCompensation) {
@@ -1703,7 +1728,7 @@ function updateWinStats(detectDt, now) {
 
   if (winCam.p95 >= 70 || winEnhancer?.active) winCam.darkSecs = 0;
   if (debugOverlay && activeView === 'live' && $('last')) {
-    $('last').textContent = `v1.0.25 · ${fps} fps (cam ${winCam.camFps}) · ${activeDelegate} ${avg.toFixed(0)}ms · ${expStr} · bri+${winCam.briSteps} · ${enhStr} · L${winCam.p5}/${winCam.rawLuma}/${winCam.p95}`;
+    $('last').textContent = `v1.0.26 · ${fps} fps (cam ${winCam.camFps}) · ${activeDelegate} ${avg.toFixed(0)}ms · ${expStr} · bri+${winCam.briSteps} · ${enhStr} · L${winCam.p5}/${winCam.rawLuma}/${winCam.p95}`;
   } else if (winCam.p95 < 70 && (!winEnhancer?.active || (winCam.p95 - winCam.p5) < 2) && ++winCam.darkSecs >= 4 && activeView === 'live' && $('last')) {
     $('last').textContent = 'Camera image is very dark. Turn on a light or face a window.';
   } else if (winStats.lowSecs >= 4 && activeView === 'live' && $('last')) {
