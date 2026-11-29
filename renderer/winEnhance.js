@@ -34,8 +34,8 @@ void main() {
   }
   vec3 prev = texture(uPrev, vUv).rgb;
   float diff = length(curr - prev);
-  // Motion gate: static pixels lightly denoise (0.55), any hand motion updates immediately (1.0) even in dim scenes
-  float alpha = mix(0.55, 1.0, smoothstep(0.005, 0.025, diff));
+  // Very light temporal denoise only on completely static background pixels (0.75); any motion is 100% crisp (1.0)
+  float alpha = mix(0.75, 1.0, smoothstep(0.003, 0.015, diff));
   outColor = vec4(mix(prev, curr, alpha), 1.0);
 }`;
 
@@ -55,30 +55,27 @@ void main() {
   vec3 c = texture(uAccum, vUv).rgb;
   float lc = luma(c);
 
-  // Edge-preserving 5-tap spatial micro-denoise to suppress amplified 8-bit quantization noise
+  // Light 4-neighbor detail/edge sharpen so finger silhouettes stay crisp for MediaPipe in dim light
   vec3 n0 = texture(uAccum, vUv + vec2( uTexel.x, 0.0)).rgb;
   vec3 n1 = texture(uAccum, vUv + vec2(-uTexel.x, 0.0)).rgb;
   vec3 n2 = texture(uAccum, vUv + vec2(0.0,  uTexel.y)).rgb;
   vec3 n3 = texture(uAccum, vUv + vec2(0.0, -uTexel.y)).rgb;
+  float lAvg = 0.25 * (luma(n0) + luma(n1) + luma(n2) + luma(n3));
+  float y = max(lc + (lc - lAvg) * 0.45, 0.004);
 
-  float w0 = exp(-abs(luma(n0) - lc) * 28.0);
-  float w1 = exp(-abs(luma(n1) - lc) * 28.0);
-  float w2 = exp(-abs(luma(n2) - lc) * 28.0);
-  float w3 = exp(-abs(luma(n3) - lc) * 28.0);
-  vec3 denoised = (c + n0 * w0 + n1 * w1 + n2 * w2 + n3 * w3) / (1.0 + w0 + w1 + w2 + w3);
-
-  // Luma-preserving black-level subtraction + soft-shoulder stretch + shadow lift.
-  // Soft shoulder prevents lit skin/palm highlights from clipping flat to 1.0 (white), keeping finger edges crisp for MediaPipe.
-  float y = max(luma(denoised), 0.004);
+  // Black-level subtraction + soft-toe/soft-shoulder tone curve:
+  // Keeps dark background noise suppressed (low toe) while lifting the hand/palm brightly without clipping.
   float yRaw = max((y - uBlack) / max(uSpan, 0.04), 0.0);
-  float yNorm = clamp(yRaw / (1.0 + max(yRaw - 0.78, 0.0) * 0.55), 0.0, 1.0);
+  float ySoft = yRaw / (1.0 + max(yRaw - 0.78, 0.0) * 0.55);
+  float yNorm = clamp(ySoft, 0.0, 1.0);
   float yLift = pow(yNorm, uGamma);
+  // Gentle S-toe to keep <15% background noise dark so hand pops against background
+  yLift = clamp(mix(yLift, yLift * yLift * (3.0 - 2.0 * yLift), 0.35), 0.0, 1.0);
 
-  // Keep chroma scaling moderate (<= 2.2) and gate out near-black shadows (yNorm < 0.08) so
-  // 8-bit dark-current green/purple sensor bias is never amplified into a color cast.
-  vec3 chroma = denoised - vec3(y);
-  float chromaScale = clamp(yLift / max(y, 0.05), 1.0, 2.2);
-  float chromaKeep = smoothstep(0.015, 0.05, uSpan) * smoothstep(0.08, 0.35, yNorm);
+  // Boost chroma cleanly on lit subjects (yNorm >= 0.15) while keeping near-black shadows neutral (no green cast).
+  vec3 chroma = c - vec3(lc);
+  float chromaScale = clamp(yLift / max(lc, 0.045), 1.0, 3.6);
+  float chromaKeep = smoothstep(0.015, 0.05, uSpan) * smoothstep(0.15, 0.45, yNorm);
   vec3 finalRgb = clamp(vec3(yLift) + chroma * chromaScale * chromaKeep, 0.0, 1.0);
   outColor = vec4(finalRgb, 1.0);
 }`;
@@ -250,10 +247,9 @@ export class WinLowLightEnhancer {
     if (this.w !== w || this.h !== h) this._resize(w, h);
 
     // Smooth black-level pedestal & contrast span so exposure never pumps/flickers.
-    // Leave headroom above p95 (1.35x span, floor 14) so lit skin/palm is bright without clipping flat.
-    const blackTarget = Math.max(0, (p5 - 1) / 255);
+    const blackTarget = Math.max(0, p5 / 255);
     const rawSpan = Math.max(p95 - p5, 1);
-    const spanTarget = Math.max(rawSpan * 1.35, 14) / 255;
+    const spanTarget = Math.max(rawSpan * 1.15, 14) / 255;
     if (this.firstFrame) {
       this.blackEma = blackTarget;
       this.spanEma = spanTarget;
@@ -261,7 +257,7 @@ export class WinLowLightEnhancer {
       this.blackEma = this.blackEma * 0.85 + blackTarget * 0.15;
       this.spanEma = this.spanEma * 0.85 + spanTarget * 0.15;
     }
-    const gamma = rawLuma < 35 ? 0.50 : rawLuma < 85 ? 0.62 : rawLuma < 120 ? 0.78 : 0.90;
+    const gamma = rawLuma < 35 ? 0.54 : rawLuma < 85 ? 0.65 : rawLuma < 120 ? 0.80 : 0.90;
 
     gl.bindVertexArray(this.vao);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
