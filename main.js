@@ -1,5 +1,5 @@
 // Electron main process: window, local static server, and the OS input bridge (nut.js).
-const { app, BrowserWindow, ipcMain, session, systemPreferences, dialog, screen: eScreen, shell, powerSaveBlocker } = require('electron');
+const { app, BrowserWindow, ipcMain, session, systemPreferences, dialog, screen: eScreen, shell, powerSaveBlocker, clipboard } = require('electron');
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -456,6 +456,10 @@ ipcMain.handle('save-log', async (_e, name, text) => {
   if (r.canceled || !r.filePath) return null;
   fs.writeFileSync(r.filePath, text);
   return r.filePath;
+});
+ipcMain.handle('copy-text', (_e, text) => {
+  clipboard.writeText(String(text ?? ''));
+  return true;
 });
 ipcMain.on('pin', (_e, v) => win && win.setAlwaysOnTop(!!v, process.platform === 'darwin' ? 'floating' : 'normal'));
 ipcMain.on('open-external', (_e, url) => { if (typeof url === 'string' && /^https:\/\//.test(url)) shell.openExternal(url); });

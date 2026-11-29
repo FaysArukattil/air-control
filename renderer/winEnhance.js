@@ -71,18 +71,8 @@ void main() {
   // Subtracting a scalar black level from RGB directly amplifies dark-current color bias (turning dim frames blue/purple).
   // Instead, stretch luma cleanly and scale RGB proportionally while suppressing extreme chroma noise when signal span is tiny.
   float y = max(luma(denoised), 0.004);
-
-  // When the sensor span is tiny (<= ~12/255) we have almost pure quantization noise.
-  // Stretching that span would just amplify noise to full grey. Instead, skip black-subtract
-  // and apply pure aggressive gamma lift so the hand is still visible without grey mush.
-  float spanOk = smoothstep(0.02, 0.07, uSpan);   // 0 when span<~5, 1 when span>~18 out of 255
-  float gammaActual = mix(0.35, uGamma, spanOk);   // stronger lift (0.35) when span is too small
-
-  float yStretch = clamp((y - uBlack * spanOk) / max(uSpan, 0.035), 0.0, 1.0);
-  float yNorm = mix(y / 0.3, yStretch, spanOk);    // pure rescale (no black sub) when noise floor
-  yNorm = clamp(yNorm, 0.0, 1.0);
-
-  float yLift = pow(yNorm, gammaActual);
+  float yNorm = clamp((y - uBlack) / max(uSpan, 0.045), 0.0, 1.0);
+  float yLift = pow(yNorm, uGamma);
   yLift = clamp(mix(yLift, yLift * yLift * (3.0 - 2.0 * yLift), 0.25), 0.0, 1.0);
 
   vec3 colorScaled = clamp(denoised * (yLift / y), 0.0, 1.0);
@@ -270,8 +260,8 @@ export class WinLowLightEnhancer {
       this.blackEma = this.blackEma * 0.85 + blackTarget * 0.15;
       this.spanEma = this.spanEma * 0.85 + spanTarget * 0.15;
     }
-    // Stronger gamma lift when overall scene is dark, or when sensor span is tiny (quantization noise)
-    const gamma = rawSpan < 10 ? 0.35 : rawLuma < 85 ? 0.58 : rawLuma < 120 ? 0.72 : 0.88;
+    // Stronger gamma lift when overall scene is dark
+    const gamma = rawLuma < 85 ? 0.60 : rawLuma < 120 ? 0.75 : 0.88;
 
     gl.bindVertexArray(this.vao);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);

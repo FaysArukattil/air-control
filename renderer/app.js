@@ -1027,7 +1027,7 @@ function pushTimeline(line) {
 }
 
 /** Copy full camera & performance diagnostic JSON to clipboard (shared by Ctrl+Shift+C and Copy Logs button). */
-function copyDiagnostics(btnEl = null) {
+async function copyDiagnostics(btnEl = null) {
   try {
     const diag = {
       timestamp: new Date().toISOString(),
@@ -1037,14 +1037,32 @@ function copyDiagnostics(btnEl = null) {
       timeline: timelineLogs.slice(),
     };
     const json = JSON.stringify(diag, null, 2);
-    navigator.clipboard.writeText(json).then(() => {
+    let copied = false;
+    if (bridge.copyText) {
+      try { copied = !!(await bridge.copyText(json)); } catch { }
+    }
+    if (!copied && navigator.clipboard?.writeText) {
+      try { await navigator.clipboard.writeText(json); copied = true; } catch { }
+    }
+    if (!copied) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = json;
+        ta.style.cssText = 'position:fixed;left:-9999px;top:0';
+        document.body.appendChild(ta);
+        ta.select();
+        copied = document.execCommand('copy');
+        ta.remove();
+      } catch { }
+    }
+    if (copied) {
       const el = $('last');
       if (el) { const prev = el.textContent; el.textContent = 'Logs copied to clipboard!'; setTimeout(() => { if (el.textContent === 'Logs copied to clipboard!') el.textContent = prev; }, 3000); }
       if (btnEl) { const orig = btnEl.textContent; btnEl.textContent = 'Copied!'; setTimeout(() => { btnEl.textContent = orig; }, 2000); }
-    }).catch(() => {
+    } else {
       console.log('[air-control diagnostics]', json);
       const el = $('last'); if (el) el.textContent = 'Logs printed to DevTools console (F12).';
-    });
+    }
   } catch { }
 }
 $('copy-logs')?.addEventListener('click', () => copyDiagnostics($('copy-logs')));
@@ -1290,7 +1308,7 @@ const winCam = {
   lut: null, mode: 'auto', expTarget: null, lowAutoSecs: 0,
   tunedAt: 0, settledAt: 0, tunerBusy: false, tunedFinal: false,
   tried720: false, switched720: false, lumaSeq: 0,
-  camFps: 0, trial720: '', manualAt: 0, baseCamFps: 0, verified: false, giveUp: false, briSteps: 0, gainEma: null, darkSecs: 0,
+  camFps: 0, trial720: '', manualAt: 0, baseCamFps: 0, verified: false, giveUp: false, briSteps: 0, gainEma: null, darkSecs: 0, expStepped: false, flatSecs: 0,
   // Stage-1 diagnostic: each decision tuneWinCamera() makes is appended here (capped at 30 entries).
   tuneLog: [],
 };
@@ -1379,7 +1397,7 @@ async function restoreBrightnessBase() {
 async function revertWinToAuto(giveUp) {
   await tryWinConstraint({ exposureMode: 'continuous' });
   await restoreBrightnessBase();
-  winCam.mode = 'auto'; winCam.expTarget = null; winCam.briSteps = 0; winCam.verified = false; winCam.giveUp = giveUp;
+  winCam.mode = 'auto'; winCam.expTarget = null; winCam.briSteps = 0; winCam.verified = false; winCam.expStepped = false; winCam.flatSecs = 0; winCam.giveUp = giveUp;
 }
 // leaving the app must not leave the camera dark for other apps (Zoom, Teams, ...)
 window.addEventListener('pagehide', () => { try { if (winTrack && winCam.mode === 'manual') { winTrack.applyConstraints({ advanced: [{ exposureMode: 'continuous' }] }); } } catch { } });
@@ -1434,7 +1452,9 @@ async function tuneWinCamera(fps, now) {
       return;
     }
     winCam.baseCamFps = camFps;
-    tlog('try-manual-shutter', { baseCamFps: camFps, canManual });
+    winCam.expStepped = false;
+    winCam.flatSecs = 0;
+    tlog('try-manual-shutter', { baseCamFps: camFps, canManual, expCaps: winCaps.exposureTime, capKeys: Object.keys(winCaps) });
     await busy(async () => {
       await tryWinConstraint({ exposureMode: 'manual' });
       const exp = snapCap(winCaps.exposureTime, 312);
@@ -1481,15 +1501,46 @@ async function tuneWinCamera(fps, now) {
   }
 
   // ---- manual shutter is active ----
-  // Did locking the shutter actually buy frame rate? If not, auto exposure was the better picture: go back to it for good.
-  if (!winCam.verified && now - winCam.manualAt > 3500) {
+  // Did locking the shutter actually buy frame rate AND keep a usable image?
+  const rawSpan = winCam.p95 - winCam.p5;
+  if (!winCam.verified && now - winCam.manualAt > 2500) {
+    if (rawSpan < 12) {
+      const maxExp = winCaps.exposureTime?.max ?? 0;
+      const curExp = winCam.expTarget ?? 312;
+      if (!winCam.expStepped && maxExp > curExp * 1.15) {
+        const nextExp = snapCap(winCaps.exposureTime, Math.min(maxExp, 625, curExp * 2));
+        winCam.expStepped = true;
+        await busy(async () => {
+          await tryWinConstraint({ exposureTime: nextExp });
+          const after = winTrack.getSettings?.() || {};
+          winCam.expTarget = after.exposureTime ?? nextExp;
+          winCam.manualAt = performance.now();
+          tlog('step-up-exposure', { curExp, nextExp: winCam.expTarget, rawSpan, rawLuma: winCam.rawLuma });
+        });
+        return;
+      }
+      winCam.verified = true;
+      tlog('giveup-flat-image', { rawSpan, p5: winCam.p5, p95: winCam.p95, expTarget: winCam.expTarget });
+      await busy(() => revertWinToAuto(true));
+      return;
+    }
     winCam.verified = true;
     if (camFps < winCam.baseCamFps + 4) {
       tlog('giveup', { baseCamFps: winCam.baseCamFps, camFps });
       await busy(() => revertWinToAuto(true));
       return;
     }
-    tlog('manual-verified-fps-gained', { baseCamFps: winCam.baseCamFps, camFps });
+    tlog('manual-verified-fps-gained', { baseCamFps: winCam.baseCamFps, camFps, rawSpan });
+  }
+  // If image collapses to flat noise even after verification, revert to auto so camera stays usable.
+  if (winCam.verified && rawSpan < 8) {
+    if (++winCam.flatSecs >= 2) {
+      tlog('revert-flat-image', { rawSpan, p5: winCam.p5, p95: winCam.p95 });
+      await busy(() => revertWinToAuto(false));
+      return;
+    }
+  } else {
+    winCam.flatSecs = 0;
   }
   // Room got brighter: a shutter locked for a dim room would now over-expose. Auto exposure is fast again, so go back to it.
   if (winCam.verified && winCam.rawLuma > 185) {
@@ -1628,7 +1679,7 @@ function updateWinStats(detectDt, now) {
 
   if (winCam.p95 >= 70 || winEnhancer?.active) winCam.darkSecs = 0;
   if (debugOverlay && activeView === 'live' && $('last')) {
-    $('last').textContent = `v1.0.23 · ${fps} fps (cam ${winCam.camFps}) · ${activeDelegate} ${avg.toFixed(0)}ms · ${expStr} · bri+${winCam.briSteps} · ${enhStr} · L${winCam.p5}/${winCam.rawLuma}/${winCam.p95}`;
+    $('last').textContent = `v1.0.24 · ${fps} fps (cam ${winCam.camFps}) · ${activeDelegate} ${avg.toFixed(0)}ms · ${expStr} · bri+${winCam.briSteps} · ${enhStr} · L${winCam.p5}/${winCam.rawLuma}/${winCam.p95}`;
   } else if (winCam.p95 < 70 && (!winEnhancer?.active || (winCam.p95 - winCam.p5) < 2) && ++winCam.darkSecs >= 4 && activeView === 'live' && $('last')) {
     $('last').textContent = 'Camera image is very dark. Turn on a light or face a window.';
   } else if (winStats.lowSecs >= 4 && activeView === 'live' && $('last')) {

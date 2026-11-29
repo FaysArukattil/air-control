@@ -4,6 +4,7 @@ contextBridge.exposeInMainWorld('air', {
 	send: (ev) => ipcRenderer.send('input', ev),
 	setReelMode: (m) => ipcRenderer.send('reel-mode', m),
 	saveLog: (name, text) => ipcRenderer.invoke('save-log', name, text),
+	copyText: (text) => ipcRenderer.invoke('copy-text', text),
 	setPinned: (v) => ipcRenderer.send('pin', v),
 	openExternal: (url) => ipcRenderer.send('open-external', url),
 	setTrackingActive: (active) => ipcRenderer.send('tracking-active', !!active),
