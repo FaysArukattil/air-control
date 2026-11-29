@@ -192,3 +192,39 @@ All packaging, CI/CD release automation, open-source documentation, supporting G
 ## Phase 4 Next Steps
 1. Monitor GitHub Actions `Release` workflow run for `v1.0.14` (`Air-Control-Setup.exe` & `Air-Control-mac-arm64.dmg`).
 2. Verify on Windows x64 hardware: auto-transitions from 7–8 fps to 20–30 fps while keeping bright camera preview, smooth cursor tracking, reliable pinch clicks, and working title-bar buttons.
+
+---
+
+# Phase 4.5: Iterative Windows Camera Attempts (`v1.0.15` – `v1.0.19`)
+
+Recorded retroactively from git history so the baseline before Phase 5 is exact:
+- **`v1.0.15` (`9a05a75`)**: Replaced SVG gamma transfer with `type="table"` auto-levels LUT, added 720p trial before manual `exposureTime`, and reset high inherited `brightness`.
+- **`v1.0.16` (`fc680ae`)**: Forced `exposureMode: 'manual'` immediately at init without explicit `exposureTime`, switched video preview lift to CSS `brightness()/contrast()`, and fixed the `fps >= 16` tuner dead-zone.
+- **`v1.0.17` (`cb05c78`)**: Forced `exposureTime: 333` + max `exposureCompensation` at init, added `probeGL()` software-WebGL2 guard, added `BAD_CAM` IR/virtual camera exclusion, and added `recoverLandmarker()`.
+- **`v1.0.18` (`7f4b166`)**: Version bump.
+- **Installers (`230f6d2`, `98045f0`)**: Forced IPv4 + HTTP/1.1 with stall retries in `install-mac.sh` and `install-windows.ps1`, plus mount/copy progress on macOS.
+- **`v1.0.19` (`3fde4c8`)**: Reverted init to `exposureMode: 'continuous'` + `restoreBrightnessBase()` (because forcing `manual` + short shutter without analog gain left cameras near-black across sessions), added `startCamFpsCounter()` (`camFps`), continuous `liftCurve` (`(i/255)^0.8`, `LIFT_TARGET = 115`), and `tuneWinCamera()` (`720p` trial → `manual` `290` → revert with `giveUp=true` if `camFps < baseCamFps + 4` → `briSteps` increments).
+- **Observed gap on Windows (`v1.0.19` feedback)**: Windows laptop still recognizes the hand cleanly in the same room where MacBook hits `30 fps`, yet runs at **`~8 fps`** despite much stronger CPU/GPU hardware.
+
+---
+
+# Phase 5: Windows 30+ FPS & Computational Low-Light Pipeline (Active)
+
+> **Multi-agent handoff file:** Read [docs/PHASE5-WINDOWS-30FPS.md](PHASE5-WINDOWS-30FPS.md) first before making any edits. It holds the complete research, root-cause matrix, architectural options, open questions, and current step state so any agent can resume cleanly.
+
+## Phase 5 Checklist
+- [x] **Stage 0**: Research macOS vs Windows camera/ISP/Chromium differences, computational videography feasibility, and existing repos; create `docs/PHASE5-WINDOWS-30FPS.md`
+- [x] **Stage 1**: Instrument Windows diagnostics — **COMPLETE** (commit `91bed59`)
+  - Added `tuneLog[]` to `winCam`: every `tuneWinCamera()` decision branch appends a timestamped entry (`action`, `camFps`, `fps`, detail) — capped at 30 entries.
+  - Expanded `window.__air` with: `giveUp`, `camLabel` (track label), `glRenderer` (WebGL2 `UNMASKED_RENDERER_WEBGL`), `winCaps` (full `getCapabilities()` snapshot), `winSettings` (full `getSettings()` snapshot), `tuneLog` (copy of decision history).
+  - Added `Ctrl+Shift+C` hotkey (Windows only): copies a full diagnostic JSON (all `window.__air` + `navigator.platform` + `userAgent`) to clipboard with a 3-second toast. Falls back to DevTools console if clipboard is blocked.
+  - Added `AIR_WIN_DSHOW=1` env flag in `main.js` (Windows only): appends `MediaFoundationVideoCapture` to the disabled-features list forcing DirectShow fallback. A/B test: `AIR_WIN_DSHOW=1 npm start` (PowerShell: `$env:AIR_WIN_DSHOW='1'; npm start`).
+  - `npm test` → **148/148 gesture tests pass**. macOS path unchanged.
+- [ ] **Stage 2**: Fix capture-level 8 FPS ceiling on Windows — *pending Stage 1 telemetry from Windows hardware*
+- [ ] **Stage 3**: GPU Computational Low-Light Pipeline (WebGL2/WebGPU motion-aware temporal 3DNR + adaptive tone curve, zero CPU `getImageData` readback)
+- [ ] **Stage 4**: Inference pipeline check / upgrade if ML inference bottlenecks on any device (DirectML / ONNX / WebGPU vs MediaPipe WebGL/WASM)
+- [ ] **Stage 5**: End-to-end verification (`npm test`, macOS regression smoke test, Windows 30+ FPS & low-light hand-tracking verification)
+
+## Last updated
+- 2026-11-29 15:58 IST — Completed Stage 0 research & established Phase 5 systematic tracking and multi-agent handoff (`docs/PHASE5-WINDOWS-30FPS.md`).
+- 2026-11-29 16:05 IST — Completed Stage 1 Windows diagnostic instrumentation (commit `91bed59`). Awaiting Ctrl+Shift+C output from Windows laptop before Stage 2.
