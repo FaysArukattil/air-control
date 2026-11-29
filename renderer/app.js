@@ -1381,17 +1381,31 @@ function measureWinLuma() {
   updateWinLift(winCam.rawLuma);
 }
 
-// The camera driver (not this app) remembers brightness / exposure between runs, so anything we change must be undone.
+// The camera driver (not this app) remembers brightness / contrast / exposure between runs, so anything we change must be undone.
 const BRI_KEY = 'air-control-cam-bri-v1';
+const CON_KEY = 'air-control-cam-con-v1';
 function rememberBrightnessBase(v) {
   try { if (!localStorage.getItem(BRI_KEY)) localStorage.setItem(BRI_KEY, JSON.stringify({ id: winTrack?.getSettings?.().deviceId || '', base: v })); } catch { }
 }
+function rememberContrastBase(v) {
+  try { if (!localStorage.getItem(CON_KEY)) localStorage.setItem(CON_KEY, JSON.stringify({ id: winTrack?.getSettings?.().deviceId || '', base: v })); } catch { }
+}
 async function restoreBrightnessBase() {
   try {
-    const raw = localStorage.getItem(BRI_KEY); if (!raw) return;
-    const { id, base } = JSON.parse(raw);
-    localStorage.removeItem(BRI_KEY);
-    if (winCaps?.brightness && typeof base === 'number' && (!id || id === winTrack?.getSettings?.().deviceId)) await tryWinConstraint({ brightness: base });
+    const raw = localStorage.getItem(BRI_KEY);
+    if (raw) {
+      const { id, base } = JSON.parse(raw);
+      localStorage.removeItem(BRI_KEY);
+      if (winCaps?.brightness && typeof base === 'number' && (!id || id === winTrack?.getSettings?.().deviceId)) await tryWinConstraint({ brightness: base });
+    }
+  } catch { }
+  try {
+    const rawC = localStorage.getItem(CON_KEY);
+    if (rawC) {
+      const { id, base } = JSON.parse(rawC);
+      localStorage.removeItem(CON_KEY);
+      if (winCaps?.contrast && typeof base === 'number' && (!id || id === winTrack?.getSettings?.().deviceId)) await tryWinConstraint({ contrast: base });
+    }
   } catch { }
 }
 async function revertWinToAuto(giveUp) {
@@ -1488,6 +1502,14 @@ async function tuneWinCamera(fps, now) {
             tlog('bri-not-adjustable');
           }
         }
+        // Also boost contrast to max so hardware ISP stretches dim sensor signal before 8-bit quantization
+        if (winCaps.contrast) {
+          const cc = winCaps.contrast;
+          const curCon = winTrack.getSettings?.().contrast ?? ((cc.min ?? 0) + (cc.max ?? 100)) / 2;
+          rememberContrastBase(curCon);
+          const conOk = await tryWinConstraint({ contrast: snapCap(cc, cc.max ?? 100) });
+          tlog('contrast-max', { max: cc.max, conOk });
+        }
         // Also boost exposureCompensation if available (raises analog gain without slowing shutter)
         if (winCaps.exposureCompensation) {
           await tryWinConstraint({ exposureCompensation: snapCap(winCaps.exposureCompensation, winCaps.exposureCompensation.max ?? 2) });
@@ -1504,11 +1526,11 @@ async function tuneWinCamera(fps, now) {
   // Did locking the shutter actually buy frame rate AND keep a usable image?
   const rawSpan = winCam.p95 - winCam.p5;
   if (!winCam.verified && now - winCam.manualAt > 2500) {
-    if (rawSpan < 12) {
+    if (rawSpan < 5) {
       const maxExp = winCaps.exposureTime?.max ?? 0;
       const curExp = winCam.expTarget ?? 312;
       if (!winCam.expStepped && maxExp > curExp * 1.15) {
-        const nextExp = snapCap(winCaps.exposureTime, Math.min(maxExp, 625, curExp * 2));
+        const nextExp = snapCap(winCaps.exposureTime, Math.min(maxExp, 781.25, curExp * 2));
         winCam.expStepped = true;
         await busy(async () => {
           await tryWinConstraint({ exposureTime: nextExp });
@@ -1519,10 +1541,12 @@ async function tuneWinCamera(fps, now) {
         });
         return;
       }
-      winCam.verified = true;
-      tlog('giveup-flat-image', { rawSpan, p5: winCam.p5, p95: winCam.p95, expTarget: winCam.expTarget });
-      await busy(() => revertWinToAuto(true));
-      return;
+      if (rawSpan < 4) {
+        winCam.verified = true;
+        tlog('giveup-flat-image', { rawSpan, p5: winCam.p5, p95: winCam.p95, expTarget: winCam.expTarget });
+        await busy(() => revertWinToAuto(true));
+        return;
+      }
     }
     winCam.verified = true;
     if (camFps < winCam.baseCamFps + 4) {
@@ -1533,7 +1557,7 @@ async function tuneWinCamera(fps, now) {
     tlog('manual-verified-fps-gained', { baseCamFps: winCam.baseCamFps, camFps, rawSpan });
   }
   // If image collapses to flat noise even after verification, revert to auto so camera stays usable.
-  if (winCam.verified && rawSpan < 8) {
+  if (winCam.verified && rawSpan < 4) {
     if (++winCam.flatSecs >= 2) {
       tlog('revert-flat-image', { rawSpan, p5: winCam.p5, p95: winCam.p95 });
       await busy(() => revertWinToAuto(false));
@@ -1679,7 +1703,7 @@ function updateWinStats(detectDt, now) {
 
   if (winCam.p95 >= 70 || winEnhancer?.active) winCam.darkSecs = 0;
   if (debugOverlay && activeView === 'live' && $('last')) {
-    $('last').textContent = `v1.0.24 · ${fps} fps (cam ${winCam.camFps}) · ${activeDelegate} ${avg.toFixed(0)}ms · ${expStr} · bri+${winCam.briSteps} · ${enhStr} · L${winCam.p5}/${winCam.rawLuma}/${winCam.p95}`;
+    $('last').textContent = `v1.0.25 · ${fps} fps (cam ${winCam.camFps}) · ${activeDelegate} ${avg.toFixed(0)}ms · ${expStr} · bri+${winCam.briSteps} · ${enhStr} · L${winCam.p5}/${winCam.rawLuma}/${winCam.p95}`;
   } else if (winCam.p95 < 70 && (!winEnhancer?.active || (winCam.p95 - winCam.p5) < 2) && ++winCam.darkSecs >= 4 && activeView === 'live' && $('last')) {
     $('last').textContent = 'Camera image is very dark. Turn on a light or face a window.';
   } else if (winStats.lowSecs >= 4 && activeView === 'live' && $('last')) {

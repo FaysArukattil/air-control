@@ -71,7 +71,7 @@ void main() {
   // Subtracting a scalar black level from RGB directly amplifies dark-current color bias (turning dim frames blue/purple).
   // Instead, stretch luma cleanly and scale RGB proportionally while suppressing extreme chroma noise when signal span is tiny.
   float y = max(luma(denoised), 0.004);
-  float yNorm = clamp((y - uBlack) / max(uSpan, 0.045), 0.0, 1.0);
+  float yNorm = clamp((y - uBlack) / max(uSpan, 0.02), 0.0, 1.0);
   float yLift = pow(yNorm, uGamma);
   yLift = clamp(mix(yLift, yLift * yLift * (3.0 - 2.0 * yLift), 0.25), 0.0, 1.0);
 
@@ -249,10 +249,10 @@ export class WinLowLightEnhancer {
     if (this.w !== w || this.h !== h) this._resize(w, h);
 
     // Smooth black-level pedestal & contrast span so exposure never pumps/flickers.
-    // E.g. for L65/67/69: blackTarget ≈ 62/255, spanTarget ≈ max(4*1.4, 12)/255 = 12/255.
-    const blackTarget = Math.max(0, (p5 - 3) / 255);
+    // E.g. for L66/68/72: blackTarget = 65/255, spanTarget = max(6*1.15, 5)/255 ≈ 6.9/255.
+    const blackTarget = Math.max(0, (p5 - 1) / 255);
     const rawSpan = Math.max(p95 - p5, 1);
-    const spanTarget = Math.max(rawSpan * 1.25, 12) / 255;
+    const spanTarget = Math.max(rawSpan * 1.15, 5) / 255;
     if (this.firstFrame) {
       this.blackEma = blackTarget;
       this.spanEma = spanTarget;
