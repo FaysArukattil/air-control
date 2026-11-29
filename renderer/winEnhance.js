@@ -262,8 +262,8 @@ export class WinLowLightEnhancer {
       this.blackEma = this.blackEma * 0.85 + blackTarget * 0.15;
       this.spanEma = this.spanEma * 0.85 + spanTarget * 0.15;
     }
-    // Stronger gamma lift when overall scene is dark
-    const gamma = rawLuma < 85 ? 0.60 : rawLuma < 120 ? 0.75 : 0.88;
+    // Stronger gamma lift when overall scene is dark (e.g. L2/15/33 at 30fps)
+    const gamma = rawLuma < 35 ? 0.46 : rawLuma < 85 ? 0.58 : rawLuma < 120 ? 0.75 : 0.88;
 
     gl.bindVertexArray(this.vao);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);

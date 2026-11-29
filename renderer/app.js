@@ -1000,7 +1000,7 @@ bridge.onInit((d) => {
 });
 
 // ---------- camera + model ----------
-const DELEGATE_KEY = isMacPlatform ? 'air-control-delegate-v1' : 'air-control-delegate-win-v2';
+const DELEGATE_KEY = isMacPlatform ? 'air-control-delegate-v1' : 'air-control-delegate-win-v3';
 const GPU_TIMEOUT_MS = isMacPlatform ? 3500 : 6000;
 let perfVideoFrame = false, perfLandmark = false, perfMoved = false;
 let perfFrameCount = 0, perfDetectSum = 0, perfTotalSum = 0;
@@ -1718,7 +1718,7 @@ function updateWinStats(detectDt, now) {
     recoverLandmarker();
   }
 
-  if (activeDelegate === 'GPU' && !gpuSwapStarted && fps < 18 && avg > 34) {
+  if (activeDelegate === 'GPU' && !gpuSwapStarted && winStats.frames >= 5 && fps < 18 && avg > 42) {
     maybeSwitchSlowGpuToCpu(avg);
   }
   winStats.lowSecs = (fps > 0 && fps < 18) ? winStats.lowSecs + 1 : 0;
@@ -1735,7 +1735,7 @@ function updateWinStats(detectDt, now) {
 
   if (winCam.p95 >= 70 || winEnhancer?.active) winCam.darkSecs = 0;
   if (debugOverlay && activeView === 'live' && $('last')) {
-    $('last').textContent = `v1.0.28 · ${fps} fps (cam ${winCam.camFps}) · ${activeDelegate} ${avg.toFixed(0)}ms · ${expStr} · bri+${winCam.briSteps} · ${enhStr} · L${winCam.p5}/${winCam.rawLuma}/${winCam.p95}`;
+    $('last').textContent = `v1.0.29 · ${fps} fps (cam ${winCam.camFps}) · ${activeDelegate} ${avg.toFixed(0)}ms · ${expStr} · bri+${winCam.briSteps} · ${enhStr} · L${winCam.p5}/${winCam.rawLuma}/${winCam.p95}`;
   } else if (winCam.p95 < 70 && (!winEnhancer?.active || (winCam.p95 - winCam.p5) < 2) && ++winCam.darkSecs >= 4 && activeView === 'live' && $('last')) {
     $('last').textContent = 'Camera image is very dark. Turn on a light or face a window.';
   } else if (winStats.lowSecs >= 4 && activeView === 'live' && $('last')) {
