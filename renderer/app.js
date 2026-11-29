@@ -1252,6 +1252,15 @@ function ensureTracker() {
           if (winCaps.exposureMode?.includes('continuous')) await tryWinConstraint({ exposureMode: 'continuous' });
           if (winCaps.whiteBalanceMode?.includes('continuous')) await tryWinConstraint({ whiteBalanceMode: 'continuous' });
           await restoreBrightnessBase();               // undo a brightness boost a previous run left in the driver
+          // If an earlier run left brightness pinned at max (e.g. +64, adding a washed-out grey pedestal), reset to midpoint (0).
+          if (winCaps.brightness) {
+            const bc = winCaps.brightness;
+            const curBri = winTrack.getSettings?.().brightness;
+            const midBri = Math.round(((bc.min ?? -64) + (bc.max ?? 64)) / 2);
+            if (typeof curBri === 'number' && curBri >= (bc.max ?? 64) - 2 && midBri < curBri) {
+              await tryWinConstraint({ brightness: midBri });
+            }
+          }
           winCam.mode = 'auto';
           startCamFpsCounter();
           pushTimeline(`cam-init: ${winTrack.label || 'unknown'} | ${camInfo} | GL=${probeGL().renderer} | enhOk=${!!winEnhancer?.ok}`);
@@ -1726,7 +1735,7 @@ function updateWinStats(detectDt, now) {
 
   if (winCam.p95 >= 70 || winEnhancer?.active) winCam.darkSecs = 0;
   if (debugOverlay && activeView === 'live' && $('last')) {
-    $('last').textContent = `v1.0.27 · ${fps} fps (cam ${winCam.camFps}) · ${activeDelegate} ${avg.toFixed(0)}ms · ${expStr} · bri+${winCam.briSteps} · ${enhStr} · L${winCam.p5}/${winCam.rawLuma}/${winCam.p95}`;
+    $('last').textContent = `v1.0.28 · ${fps} fps (cam ${winCam.camFps}) · ${activeDelegate} ${avg.toFixed(0)}ms · ${expStr} · bri+${winCam.briSteps} · ${enhStr} · L${winCam.p5}/${winCam.rawLuma}/${winCam.p95}`;
   } else if (winCam.p95 < 70 && (!winEnhancer?.active || (winCam.p95 - winCam.p5) < 2) && ++winCam.darkSecs >= 4 && activeView === 'live' && $('last')) {
     $('last').textContent = 'Camera image is very dark. Turn on a light or face a window.';
   } else if (winStats.lowSecs >= 4 && activeView === 'live' && $('last')) {

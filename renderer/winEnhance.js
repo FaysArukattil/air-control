@@ -34,8 +34,8 @@ void main() {
   }
   vec3 prev = texture(uPrev, vUv).rgb;
   float diff = length(curr - prev);
-  // Motion gate: static pixels accumulate (low alpha), moving hand updates immediately (high alpha)
-  float alpha = mix(0.22, 0.88, smoothstep(0.025, 0.14, diff));
+  // Motion gate: static pixels lightly denoise (0.45), any hand motion updates immediately (0.96) with zero ghosting
+  float alpha = mix(0.45, 0.96, smoothstep(0.012, 0.06, diff));
   outColor = vec4(mix(prev, curr, alpha), 1.0);
 }`;
 
@@ -75,10 +75,12 @@ void main() {
   float yLift = pow(yNorm, uGamma);
   yLift = clamp(mix(yLift, yLift * yLift * (3.0 - 2.0 * yLift), 0.25), 0.0, 1.0);
 
-  vec3 colorScaled = clamp(denoised * (yLift / y), 0.0, 1.0);
-  // When raw dynamic range is tiny (< ~20 levels), suppress heavy color noise so the hand stays clean & trackable
-  float chromaKeep = smoothstep(0.02, 0.12, uSpan);
-  vec3 finalRgb = mix(vec3(yLift), colorScaled, mix(0.35, 1.0, chromaKeep));
+  // Reconstruct chroma around lifted luma so grey camera pedestals don't desaturate skin tones into B&W,
+  // while fading chroma near black (yLift -> 0) so dark-current color bias never tints shadows.
+  vec3 chroma = denoised - vec3(y);
+  float chromaScale = clamp(yLift / max(y - uBlack * 0.75, 0.06), 1.0, 2.6);
+  float chromaKeep = smoothstep(0.02, 0.10, uSpan) * smoothstep(0.0, 0.12, yLift);
+  vec3 finalRgb = clamp(vec3(yLift) + chroma * chromaScale * chromaKeep, 0.0, 1.0);
   outColor = vec4(finalRgb, 1.0);
 }`;
 
