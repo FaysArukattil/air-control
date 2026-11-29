@@ -270,8 +270,15 @@ export class GestureEngine {
     }
 
     const o = this.o;
+    // Frame-rate adaptive timing. Every "N frames" rule below was written for ~30 fps. On a slow machine (say 8 fps)
+    // a quick pinch lasts ONE frame, so it could never be confirmed and clicks silently failed, and the hand was
+    // declared lost between two frames. Each frame now counts for as many 33 ms ticks as it actually spans.
+    const dtRaw = this.prevT == null ? 33.3 : Math.max(0, t - this.prevT);
+    this.prevT = t;
+    this.emaDt = (this.emaDt ?? 33.3) * 0.8 + clamp(dtRaw, 8, 400) * 0.2;
+    const fstep = clamp(dtRaw / 32, 1, 4);
     if (hands.length === 0) {
-      if (t - this.lastSeen > o.lostGraceMs) this._lostHand();
+      if (t - this.lastSeen > Math.max(o.lostGraceMs, 2.5 * this.emaDt)) this._lostHand();
       return this._info('no hand', { present: false, anchor: 'none' });
     }
     this.lastSeen = t;
@@ -292,7 +299,7 @@ export class GestureEngine {
     for (const [i, w] of ANCHOR_POINTS) { ax += lm[i].x * w; ay += lm[i].y * w; }
     if (this.lastAnchor) {
       const jump = Math.hypot((ax - this.lastAnchor.x) * aspect, ay - this.lastAnchor.y);
-      if (jump > o.glitchJump && this.glitchFrames < o.glitchMaxFrames) {
+      if (jump > o.glitchJump * fstep && this.glitchFrames < o.glitchMaxFrames) {
         this.glitchFrames++;
         ax = this.lastAnchor.x; ay = this.lastAnchor.y;
       } else this.glitchFrames = 0;
@@ -428,7 +435,7 @@ export class GestureEngine {
     // ---- clutch (fist). A fist with the thumb out is volume, not clutch. ----
     if (thumbPose) { this.fist = false; this.fistFrames = 0; }
     else if (!this.fist) {
-      this.fistFrames = (!this.pinched && curledAll && !(dI < o.pinchClose && this.candKind)) ? this.fistFrames + 1 : 0;
+      this.fistFrames = (!this.pinched && curledAll && !(dI < o.pinchClose && this.candKind)) ? this.fistFrames + fstep : 0;
       if (this.fistFrames >= o.fistFrames) this.fist = true;
     } else if (ratios[0] > o.fistExit || ratios[1] > o.fistExit) {
       this.fist = false;
@@ -443,7 +450,7 @@ export class GestureEngine {
     const distOf = { left: dI, right: dP };
 
     if (this.pinched) {
-      this.openFrames = distOf[this.kind] > openThr ? this.openFrames + 1 : 0;
+      this.openFrames = distOf[this.kind] > openThr ? this.openFrames + fstep : 0;
       if (this.openFrames >= (this.dragging ? o.dragReleaseFrames : o.releaseConfirmFrames)) {
         const kind = this.kind;
         this.pinched = false; this.kind = null; this.dragging = false; this.pressPos = null;
@@ -459,7 +466,7 @@ export class GestureEngine {
       const otherWins = kind === 'left' && (dM + o.pinchMargin < dI || dR + o.pinchMargin < dI);
       const blocked = this.fist || curledTight || reelPose || !!rawKind || thumbPose || otherWins;
       if (!blocked && best < closeThr) {
-        this.pinchFrames = kind === this.candKind ? this.pinchFrames + 1 : 1;
+        this.pinchFrames = kind === this.candKind ? this.pinchFrames + fstep : fstep;
         this.candKind = kind;
       } else { this.pinchFrames = 0; this.candKind = null; }
 

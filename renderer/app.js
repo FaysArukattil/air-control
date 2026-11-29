@@ -1208,6 +1208,50 @@ window.addEventListener('keydown', (e) => {
     if (!DEBUG) document.title = 'Air Control';
   }
 });
+// ---- how frames reach the model ----
+// Handing the <video> element straight to MediaPipe makes it copy the camera frame into a GL texture and read it back,
+// which on some Windows GPU/driver combinations (hybrid graphics) costs far more than the model itself. Drawing the
+// frame into a small 2D canvas first avoids that path. Which one is faster depends on the machine, so the first run
+// alternates both on live frames and keeps the faster (remembered per machine).
+const PATH_KEY = 'air-control-path-v1';
+const probeCanvas = document.createElement('canvas');
+const probeCtx = probeCanvas.getContext('2d', { willReadFrequently: true, alpha: false });
+let pathMode = 'video', pathBench = null, pathDecided = false, benchInfo = '', framesSeen = 0;
+try { const c = localStorage.getItem(PATH_KEY); if (c === 'video' || c === 'canvas') { pathMode = c; pathDecided = true; } } catch { }
+let cpuProbeMs = 0, batInfo = '';
+function runCpuProbe() {                       // fixed amount of plain JS work: shows if the CPU is running slow (power saver / throttled)
+  const t0 = performance.now(); let a = 0;
+  for (let i = 1; i < 3e6; i++) a += Math.sqrt(i) * 1.0000001;
+  cpuProbeMs = performance.now() - t0 + (a < 0 ? 1 : 0);
+}
+try { navigator.getBattery && navigator.getBattery().then((b) => { batInfo = b.charging ? 'plugged in' : `on battery ${Math.round(b.level * 100)}%`; }); } catch { }
+
+function pickSource() {
+  let kind = pathMode;
+  if (pathBench) kind = pathBench.i % 2 === 0 ? 'video' : 'canvas';
+  if (kind === 'canvas') {
+    const ar = (video.videoWidth / video.videoHeight) || 4 / 3;
+    const w = 256, h = Math.max(1, Math.round(w / ar));
+    if (probeCanvas.width !== w || probeCanvas.height !== h) { probeCanvas.width = w; probeCanvas.height = h; }
+    probeCtx.drawImage(video, 0, 0, w, h);
+    return { kind, el: probeCanvas };
+  }
+  return { kind: 'video', el: video };
+}
+function pathRecord(kind, dt) {
+  if (!pathBench) return;
+  pathBench.i++;
+  if (pathBench.skip > 0) { pathBench.skip--; return; }
+  (kind === 'video' ? pathBench.v : pathBench.c).push(dt);
+  if (pathBench.v.length >= 8 && pathBench.c.length >= 8) {
+    const mv = median(pathBench.v), mc = median(pathBench.c);
+    pathMode = mc < mv * 0.85 ? 'canvas' : 'video';
+    benchInfo = `video ${mv.toFixed(0)} ms vs canvas ${mc.toFixed(0)} ms -> ${pathMode}`;
+    try { localStorage.setItem(PATH_KEY, pathMode); } catch { }
+    pathDecided = true; pathBench = null;
+  }
+}
+
 const stats = { frames: 0, detSum: 0, detMax: 0, frameSum: 0, t0: 0, slowSecs: 0, lowFpsSecs: 0 };
 let glStatus = '', downscaled = false, liteMode = false;
 function enableLiteMode() {
@@ -1228,6 +1272,22 @@ function downscaleCamera() {
     }).catch(() => { });
   } catch { }
 }
+let dbgEl = null;
+function renderDebug(fps, avg, frameAvg) {
+  if (!DEBUG) { if (dbgEl) dbgEl.style.display = 'none'; return; }
+  if (!dbgEl) {
+    dbgEl = document.createElement('div');
+    dbgEl.style.cssText = 'position:fixed;left:6px;bottom:6px;z-index:99999;pointer-events:none;font:11px/1.35 Consolas,monospace;color:#9ef;background:rgba(0,0,0,.78);padding:6px 8px;border-radius:6px;white-space:pre';
+    document.body.appendChild(dbgEl);
+  }
+  dbgEl.style.display = 'block';
+  dbgEl.textContent =
+    `${fps} fps   model ${avg.toFixed(1)} ms (max ${stats.detMax.toFixed(0)})   frame ${frameAvg.toFixed(1)} ms\n` +
+    `backend ${activeDelegate}${tune ? ' (testing)' : ''}   input ${pathBench ? 'testing...' : pathMode}   ${camInfo}\n` +
+    `screen ${screenSize.w}x${screenSize.h}   gl ${glStatus || '?'}${liteMode ? '   lite' : ''}\n` +
+    `cpu probe ${cpuProbeMs.toFixed(0)} ms   ${batInfo || 'power ?'}\n` +
+    (benchInfo ? `bench: ${benchInfo}` : '');
+}
 function statsTick(detectDt, now, frameMs = 0) {
   if (!stats.t0) stats.t0 = now;
   stats.frames++; stats.detSum += detectDt; stats.frameSum += frameMs; stats.detMax = Math.max(stats.detMax, detectDt);
@@ -1240,8 +1300,9 @@ function statsTick(detectDt, now, frameMs = 0) {
     stats.lowFpsSecs = fps < 18 ? stats.lowFpsSecs + 1 : 0;
     if (stats.lowFpsSecs >= 3) enableLiteMode();
   }
-  window.__air = { fps, detectAvgMs: +avg.toFixed(1), frameAvgMs: +frameAvg.toFixed(1), gl: glStatus, lite: liteMode, detectMaxMs: +stats.detMax.toFixed(1), delegate: activeDelegate, tuning: !!tune, cam: camInfo };
-  if (DEBUG) document.title = `Air Control · ${fps} fps · ${activeDelegate}${tune ? ' (testing)' : ''} ${avg.toFixed(1)} ms (max ${stats.detMax.toFixed(0)}) · frame ${frameAvg.toFixed(0)} ms · ${camInfo} · ${screenSize.w}x${screenSize.h} · gl:${glStatus || '?'}${liteMode ? ' · lite' : ''}`;
+  window.__air = { path: pathMode, bench: benchInfo, cpuProbeMs: +cpuProbeMs.toFixed(1), battery: batInfo, fps, detectAvgMs: +avg.toFixed(1), frameAvgMs: +frameAvg.toFixed(1), gl: glStatus, lite: liteMode, detectMaxMs: +stats.detMax.toFixed(1), delegate: activeDelegate, tuning: !!tune, cam: camInfo };
+  renderDebug(fps, avg, frameAvg);
+  if (false) document.title = `Air Control · ${fps} fps · ${activeDelegate}${tune ? ' (testing)' : ''} ${avg.toFixed(1)} ms (max ${stats.detMax.toFixed(0)}) · frame ${frameAvg.toFixed(0)} ms · ${camInfo} · ${screenSize.w}x${screenSize.h} · gl:${glStatus || '?'}${liteMode ? ' · lite' : ''}`;
   stats.frames = 0; stats.detSum = 0; stats.detMax = 0; stats.frameSum = 0; stats.t0 = now;
 }
 
@@ -1253,9 +1314,15 @@ function processFrame() {
   if (PERF && !perfVideoFrame) { perfVideoFrame = true; rPerf('first video frame', `${video.videoWidth}x${video.videoHeight}`); }
   const tD0 = performance.now();
   const tFrame0 = tD0;
-  const res = landmarker.detectForVideo(video, now);
+  const src = pickSource();
+  const res = landmarker.detectForVideo(src.el, now);
   const tD1 = performance.now();
   const detectDt = tD1 - tD0;
+  pathRecord(src.kind, detectDt);
+  framesSeen++;
+  if (framesSeen === 6) runCpuProbe();
+  // slow machine (any OS) or Windows: measure which input path is faster, once
+  if (!pathDecided && !pathBench && !tune && !recovering && framesSeen > 12 && (isWinPlatform || detectDt > 20)) pathBench = { i: 0, skip: 2, v: [], c: [] };
   loopErrors = 0;
   if (tune) tuneSample(detectDt);
 
