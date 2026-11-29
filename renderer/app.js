@@ -1213,7 +1213,7 @@ function ensureTracker() {
         const track = stream.getVideoTracks()[0];
         const st = track.getSettings();
         camInfo = `cam ${st.width}x${st.height}@${Math.round(st.frameRate || 0)}`;
-        startTrackPump(track);
+        if (isWinPlatform) startTrackPump(track);
       } catch { }
       await video.play();
       if (PERF) rPerf('camera stream started', `dt=${Math.round(performance.now() - tC0)}ms`);
@@ -1362,7 +1362,8 @@ function downscaleCamera() {
   downscaled = true;
   try {
     const tr = video.srcObject && video.srcObject.getVideoTracks()[0];
-    tr && tr.applyConstraints({ width: { ideal: 320 }, height: { ideal: 240 }, frameRate: { ideal: 30 } }).then(() => {
+    const fpsC = isWinPlatform ? { ideal: 30, min: 15, max: 30 } : { ideal: 30 };
+    tr && tr.applyConstraints({ width: { ideal: 320 }, height: { ideal: 240 }, frameRate: fpsC }).then(() => {
       const st = tr.getSettings(); camInfo = `cam ${st.width}x${st.height}@${Math.round(st.frameRate || 0)}`;
     }).catch(() => { });
   } catch { }
@@ -1397,9 +1398,9 @@ function statsTick(detectDt, now, frameMs = 0) {
     if (stats.slowSecs >= 2) downscaleCamera();                 // detection slow: feed it a smaller picture
     stats.lowFpsSecs = fps < 18 ? stats.lowFpsSecs + 1 : 0;
     if (stats.lowFpsSecs >= 3) enableLiteMode();
-    if (stats.lowFpsSecs >= 4 && activeView === 'live' && !$('last').textContent) {
+    if (stats.lowFpsSecs >= 3 && fps < 15 && activeView === 'live') {
       $('last').textContent = usingTrackPump && lastCamFps < 15
-        ? `Low cam FPS (${lastCamFps} fps) · Ctrl+Shift+D`
+        ? `Low webcam FPS (${lastCamFps} fps) — improve lighting · Ctrl+Shift+D`
         : `${fps} fps (${activeDelegate} ${avg.toFixed(0)}ms) · Ctrl+Shift+D`;
     }
   }

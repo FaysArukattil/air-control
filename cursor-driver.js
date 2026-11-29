@@ -22,7 +22,8 @@ class CursorDriver {
     this.platform = o.platform || process.platform;
     this.glide = o.glide !== false;
     this.tau = o.tauMs ?? 20;                       // glide time constant (ms); lower = snappier, higher = smoother
-    this.extHold = o.extHoldMs ?? 1200;             // hand stays out of the way this long after the last physical movement
+    this.extHold = o.extHoldMs ?? 500;              // hand stays out of the way this long after the last physical movement
+    this.extPx = o.extPx ?? (this.platform === 'darwin' ? 2 : EXT_PX);
     this.detectExternal = o.detectExternal !== false;
     this.stepMs = o.stepMs ?? 6;
     this.now = o.now || (() => Number(process.hrtime.bigint() / 1000n) / 1000);
@@ -52,7 +53,7 @@ class CursorDriver {
 
   _write(x, y) {
     const ix = Math.round(x), iy = Math.round(y);
-    if (this.lastInt && this.lastInt.x === ix && this.lastInt.y === iy) return;
+    if (this.lastInt && this.lastInt.x === ix && this.lastInt.y === iy) return false;
     this.lastInt = { x: ix, y: iy };
     // macOS needs a *dragged* event while the button is held; Windows SendInput handles that natively.
     if (this.platform === 'darwin' && this.isDown() && this.libnut.dragMouse) this.libnut.dragMouse(ix, iy);
@@ -63,12 +64,13 @@ class CursorDriver {
         // GetCursorPos() still reading the pre-SendInput spot briefly isn't mistaken for a physical mouse.
         this.osBefore = this.osAfter ? { x: this.osAfter.x, y: this.osAfter.y } : null;
         this.osAfter = { x: ix, y: iy };
-        this.writeGraceUntil = this.now() + 30;
+        this.writeGraceUntil = this.now() + 80;
       } else {
         const p = this._os();
         if (p) this.osAfter = { x: p.x, y: p.y };
       }
     }
+    return true;
   }
 
   _adopt(p) {
@@ -99,9 +101,9 @@ class CursorDriver {
     if (!this.osAfter) return false;
     const p = this._os();
     if (!p) return false;
-    if (Math.abs(p.x - this.osAfter.x) <= EXT_PX && Math.abs(p.y - this.osAfter.y) <= EXT_PX) return false;
+    if (Math.abs(p.x - this.osAfter.x) <= this.extPx && Math.abs(p.y - this.osAfter.y) <= this.extPx) return false;
     if (now < this.writeGraceUntil && this.osBefore &&
-      Math.abs(p.x - this.osBefore.x) <= EXT_PX && Math.abs(p.y - this.osBefore.y) <= EXT_PX) return false;
+      Math.abs(p.x - this.osBefore.x) <= this.extPx && Math.abs(p.y - this.osBefore.y) <= this.extPx) return false;
     if (now - this.lastMoveAt > IDLE_REBASE_MS) { this._adopt(p); return false; }   // hand was away: nothing to fight
     this.extUntil = now + this.extHold; this.extPos = p;
     this.target = null; this._stopTimer();
@@ -141,12 +143,12 @@ class CursorDriver {
   // Put the pointer exactly on the latest target. Called right before every click / press / release so
   // the click lands where the hand aimed, never somewhere along the glide.
   flush() {
-    if (!this.target) return;
-    if (this._externalActive(this.now())) return;
-    if (!this.target) return;
+    if (!this.target) return false;
+    if (this._externalActive(this.now())) return false;
+    if (!this.target) return false;
     this._stopTimer();
     this.cur = { x: this.target.x, y: this.target.y };
-    this._write(this.cur.x, this.cur.y);
+    return this._write(this.cur.x, this.cur.y);
   }
 
   dispose() { this._stopTimer(); }

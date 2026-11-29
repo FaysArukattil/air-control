@@ -151,17 +151,35 @@ async function drain() {
   busy = false;
 }
 
-function perform(ev) {
+const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
+async function winClick(btn) {
+  libnut.mouseToggle('down', btn);
+  await sleepMs(18);
+  libnut.mouseToggle('up', btn);
+}
+
+async function perform(ev) {
   if (!libnut) return;
+  const isWin = process.platform === 'win32';
   switch (ev.type) {
     // the driver glides toward the hand (and dragMouse-on-macOS / trackpad sharing live there)
     case 'move': return driver ? driver.moveTo(ev.x, ev.y) : libnut.moveMouse(Math.round(ev.x), Math.round(ev.y));
     // libnut is synchronous (no async/promise overhead) => the click lands the instant the gesture fires.
     // flush() first so the pointer is exactly on the aimed spot, never somewhere along the glide.
-    case 'down': driver?.flush(); isDown = true; return libnut.mouseToggle('down', 'left');
-    case 'up': driver?.flush(); isDown = false; return libnut.mouseToggle('up', 'left');
-    case 'click': driver?.flush(); return libnut.mouseClick('left');
-    case 'rclick': driver?.flush(); return libnut.mouseClick('right');
+    case 'down':
+      if (driver?.flush() && isWin) await sleepMs(8);
+      isDown = true;
+      return libnut.mouseToggle('down', 'left');
+    case 'up':
+      if (driver?.flush() && isWin) await sleepMs(8);
+      isDown = false;
+      return libnut.mouseToggle('up', 'left');
+    case 'click':
+      if (driver?.flush() && isWin) await sleepMs(8);
+      return isWin ? winClick('left') : libnut.mouseClick('left');
+    case 'rclick':
+      if (driver?.flush() && isWin) await sleepMs(8);
+      return isWin ? winClick('right') : libnut.mouseClick('right');
     case 'reel': {
       const next = ev.dir === 'next';
       return isPageContext().then((pageCtx) => {
@@ -439,7 +457,6 @@ async function createWindow() {
     ensureAccessibilityAccess();
   });
   win.on('minimize', () => { releaseIfDown(); });
-  win.on('blur', () => { releaseIfDown(); });
   win.on('close', () => { releaseIfDown(); });
   win.on('closed', () => {
     win = null;
