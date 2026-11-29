@@ -1129,7 +1129,7 @@ function ensureLandmarker() {
     makeLandmarkerFn = (delegate) => vision.HandLandmarker.createFromOptions(fileset, {
       baseOptions: { modelAssetPath: '/models/hand_landmarker.task', delegate },
       runningMode: 'VIDEO', numHands: 1,
-      minHandDetectionConfidence: isMacPlatform ? 0.6 : 0.5, minHandPresenceConfidence: isMacPlatform ? 0.6 : 0.5, minTrackingConfidence: 0.6,
+      minHandDetectionConfidence: isMacPlatform ? 0.6 : 0.35, minHandPresenceConfidence: isMacPlatform ? 0.6 : 0.35, minTrackingConfidence: isMacPlatform ? 0.6 : 0.45,
     });
 
     const glOk = isMacPlatform ? true : probeGL().ok;
@@ -1210,8 +1210,8 @@ function ensureTracker() {
         });
       } else {
         const winConstraints = [
-          { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30, min: 15, max: 30 } },
-          { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } },
+          { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 60, min: 20 } },
+          { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30, min: 15 } },
           { width: { ideal: 640 }, height: { ideal: 480 } },
         ];
         let lastCamErr;
@@ -1735,7 +1735,7 @@ function updateWinStats(detectDt, now) {
 
   if (winCam.p95 >= 70 || winEnhancer?.active) winCam.darkSecs = 0;
   if (debugOverlay && activeView === 'live' && $('last')) {
-    $('last').textContent = `v1.0.33 · ${fps} fps (cam ${winCam.camFps}) · ${activeDelegate} ${avg.toFixed(0)}ms · ${expStr} · bri+${winCam.briSteps} · ${enhStr} · L${winCam.p5}/${winCam.rawLuma}/${winCam.p95}`;
+    $('last').textContent = `v1.0.34 · ${fps} fps (cam ${winCam.camFps}) · ${activeDelegate} ${avg.toFixed(0)}ms · ${expStr} · bri+${winCam.briSteps} · ${enhStr} · L${winCam.p5}/${winCam.rawLuma}/${winCam.p95}`;
   } else if (winCam.p95 < 70 && (!winEnhancer?.active || (winCam.p95 - winCam.p5) < 2) && ++winCam.darkSecs >= 4 && activeView === 'live' && $('last')) {
     $('last').textContent = 'Camera image is very dark. Turn on a light or face a window.';
   } else if (winStats.lowSecs >= 4 && activeView === 'live' && $('last')) {
