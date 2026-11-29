@@ -168,7 +168,7 @@ All packaging, CI/CD release automation, open-source documentation, supporting G
 
 ---
 
-# Phase 4: Windows FPS, Click Registration & Dark Camera Fixes (`v1.0.11` – `v1.0.13`)
+# Phase 4: Windows FPS, Click Registration & Dark Camera Fixes (`v1.0.11` – `v1.0.14`)
 
 ## Phase 4 Checklist
 - [x] Preserve macOS behavior identically to `v1.0.11` (`fc0ab46` revert + `!isMacPlatform` / `process.platform === 'win32'` gates)
@@ -176,17 +176,19 @@ All packaging, CI/CD release automation, open-source documentation, supporting G
 - [x] Add adaptive Windows low-FPS tap handling (`lowFpsMode`) and `Ctrl+Shift+D` debug overlay (`renderer/app.js`)
 - [x] Fix Windows title-bar/close-button click timing (`winClick`) and window z-order (`normal` always-on-top level) (`main.js`)
 - [x] Fix macOS cursor release bug (remove `blur` handler; keep `minimize`/`close` `releaseIfDown()`) (`main.js`)
-- [x] Fix dark camera on Windows by restoring `exposureMode: 'continuous'` (`renderer/app.js`)
-- [x] Verify `npm test` (`148/148` gesture tests), syntax checks, and macOS smoke test (`nutOk=true`), and push tag `v1.0.13`
+- [x] Replace fixed `exposureTime: 333` / `continuous` trade-off with closed-loop Windows auto-exposure tuner + real-time gamma lift (`renderer/index.html`, `renderer/app.js`)
+- [x] Verify `npm test` (`148/148` gesture tests), `#win-cam-lift` SVG filter test, syntax checks, and macOS smoke test (`nutOk=true`), and push tag `v1.0.14`
 
 ## Phase 4 Findings & Fixes
 - **Windows 3–7 FPS on hybrid-GPU laptops (`main.js`)**: `MediaFoundationD3D11VideoCapture` and `ZeroCopyVideoCapture` stall when sharing D3D11 frames across integrated/discrete GPUs; disabled both alongside `UseEcoQoSForBackgroundProcess` and `IntensiveWakeUpThrottling`, added `disable-background-timer-throttling`, `use-angle=d3d11`, `ignore-gpu-blocklist`, `disable-gpu-vsync`, and `win.webContents.setBackgroundThrottling(false)`.
 - **Windows capture, inference & watchdog (`renderer/app.js`)**:
   - Separated Windows delegate cache (`air-control-delegate-win-v2`), added `getDetectInput()` (384 px `ImageData` for CPU delegate to avoid `gl.readPixels`, 640 px cap for GPU), `updateWinStats()` (auto GPU → CPU switch when `< 18 fps` and `avg > 34 ms`), and a single-chain `loop()` with a `!isMacPlatform` 33 ms watchdog firing `processFrame()` only when `> 40 ms` elapsed.
-  - Added `lowFpsMode` in `applySettings()` (drops `pinchConfirmFrames` / `releaseConfirmFrames` to `1` and raises `minCutoff` to `1.4` when `< 15 fps` for 2+ seconds) and `Ctrl+Shift+D` / `Cmd+Shift+D` debug overlay (`window.__air`).
+  - Added `lowFpsMode` in `applySettings()` (drops `pinchConfirmFrames` / `releaseConfirmFrames` to `1` when `< 15 fps` for 2+ seconds while keeping smooth `minCutoff: 0.96 / 1.2`) and `Ctrl+Shift+D` / `Cmd+Shift+D` debug overlay (`window.__air`).
 - **Windows clicks & macOS drag regression (`main.js`)**: Added `winClick(btn)` (15 ms `mouseToggle('down')` → `mouseToggle('up')`) on `win32` so title-bar close/minimize clicks register, set `alwaysOnTop` level to `'normal'` on Windows (`'floating'` on macOS), and kept `releaseIfDown()` on `minimize`/`close` without `blur`.
-- **Dark camera on Windows (`renderer/app.js`, `e7e2375`)**: Setting `exposureMode: 'manual'` with `exposureTime: 333` caused severe underexposure on Windows UVC/MediaFoundation drivers. Replaced it with an explicit `exposureMode: 'continuous'` restore when supported so normal auto-exposure applies.
+- **Bright + Fast Camera on Windows (`renderer/index.html`, `renderer/app.js`, `v1.0.14`)**:
+  - Confirmed via `v1.0.12` vs `v1.0.13`: `exposureMode: 'continuous'` lets UVC Low-Light Compensation stretch shutter to ~125 ms (`7–8 fps`), whereas jumping directly to `exposureMode: 'manual'` (`exposureTime: 333`) cuts light 4× without gain compensation.
+  - Implemented closed-loop `tuneWinCamera()` + `measureWinLuma()` + `updateWinLift()`: starts in `'continuous'` (leaves bright/fast rooms untouched), switches to `'manual'` (`333` + `iso`/`exposureCompensation`/`brightness` boost, stepping cautiously to `500`/`625` only if raw photons stay `< 26` and FPS stays `>= 14`), and applies synchronized real-time gamma lift via `#win-cam-lift` SVG `feComponentTransfer` (for `<video>` / Practice PiP) and 256-byte `gamma` LUT in `getDetectInput()` (for MediaPipe).
 
 ## Phase 4 Next Steps
-1. Monitor GitHub Actions `Release` workflow run for `v1.0.13` (`Air-Control-Setup.exe` & `Air-Control-mac-arm64.dmg`).
-2. Verify on Windows x64 hardware: bright camera feed on first launch, 25–30 fps in `Ctrl+Shift+D`, reliable pinch clicks, and working title-bar close/minimize buttons.
+1. Monitor GitHub Actions `Release` workflow run for `v1.0.14` (`Air-Control-Setup.exe` & `Air-Control-mac-arm64.dmg`).
+2. Verify on Windows x64 hardware: auto-transitions from 7–8 fps to 20–30 fps while keeping bright camera preview, smooth cursor tracking, reliable pinch clicks, and working title-bar buttons.
