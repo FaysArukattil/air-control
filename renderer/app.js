@@ -503,9 +503,9 @@ function renderChallenge() {
   } else if (ch.id === 'reels') {
     const N = REEL_ITEMS.length;
     const at = (off) => REEL_ITEMS[((simState.reelIdx + off) % N + N) % N];
-    const slideHtml = (item) => `
+    const slideHtml = (item, active) => `
       <div class="reel-slide">
-        <video class="reel-video" src="${item.src}" autoplay muted loop playsinline preload="auto"></video>
+        <video class="reel-video" src="${item.src}" ${active ? 'autoplay' : ''} muted loop playsinline preload="auto"></video>
         <div class="reel-overlay">
           <div class="reel-meta">
             <div class="reel-user">
@@ -553,9 +553,9 @@ function renderChallenge() {
             <span class="reel-counter" id="sim-reel-counter">${simState.reelIdx + 1}/${N}</span>
           </div>
           <div class="reel-track" id="reel-track">
-            ${slideHtml(at(-1))}
-            ${slideHtml(at(0))}
-            ${slideHtml(at(1))}
+            ${slideHtml(at(-1), false)}
+            ${slideHtml(at(0), true)}
+            ${slideHtml(at(1), false)}
           </div>
         </div>
         <div class="reel-panel">
@@ -566,9 +566,6 @@ function renderChallenge() {
           <div class="cc-steps">
             ${reelPill('chip-reel-next', 'V-Sign Next', simState.reelNext, true)}
             ${reelPill('chip-reel-prev', 'Rock Prev', simState.reelPrev, false)}
-          </div>
-          <div class="reel-hold-track" aria-hidden="true">
-            <div class="reel-hold-fill" id="sim-reel-hold"></div>
           </div>
           <div class="reel-quick-nav">
             <button type="button" class="reel-qbtn glass glass-interactive" id="btn-reel-prev" aria-label="Previous reel">↑ Prev</button>
@@ -623,6 +620,16 @@ function syncReelTrackDOM() {
   });
 }
 
+function syncReelVideos(track, activeIdx = 1) {
+  if (!track) return;
+  [...track.children].forEach((slide, i) => {
+    const vid = slide.querySelector('video');
+    if (!vid) return;
+    if (i === activeIdx) vid.play().catch(() => { });
+    else vid.pause();
+  });
+}
+
 function swipeReel(dir) {
   if (reelBusy) return;
   const track = $('reel-track');
@@ -635,8 +642,18 @@ function swipeReel(dir) {
   if (cn) cn.classList.toggle('done', simState.reelNext);
   if (cp) cp.classList.toggle('done', simState.reelPrev);
 
+  const incomingIdx = dir === 'next' ? 2 : 0;
+  const incomingVid = track.children[incomingIdx]?.querySelector('video');
+  if (incomingVid) {
+    incomingVid.currentTime = 0;
+    incomingVid.play().catch(() => { });
+  }
+
+  track.classList.remove('animating');
+  track.style.transform = 'translate3d(0, -100%, 0)';
+  void track.offsetHeight;
   track.classList.add('animating');
-  track.style.transform = dir === 'next' ? 'translate3d(0, -66.6667%, 0)' : 'translate3d(0, 0%, 0)';
+  track.style.transform = dir === 'next' ? 'translate3d(0, -200%, 0)' : 'translate3d(0, 0%, 0)';
 
   setTimeout(() => {
     const N = REEL_ITEMS.length;
@@ -644,14 +661,14 @@ function swipeReel(dir) {
     const ctr = $('sim-reel-counter');
     if (ctr) ctr.textContent = `${simState.reelIdx + 1}/${N}`;
     track.classList.remove('animating');
-    track.style.transform = 'translate3d(0, -33.3333%, 0)';
+    track.style.transform = 'translate3d(0, -100%, 0)';
     if (N === 3 && track.children.length === 3) {
       if (dir === 'next') track.appendChild(track.firstElementChild);
       else track.prepend(track.lastElementChild);
-      const activeVid = track.children[1]?.querySelector('video');
-      if (activeVid && activeVid.paused) activeVid.play().catch(() => { });
+      syncReelVideos(track, 1);
     } else {
       syncReelTrackDOM();
+      syncReelVideos(track, 1);
     }
     reelBusy = false;
 
@@ -779,15 +796,11 @@ function updateKnobPoseLive(info, chId) {
 }
 
 function updateReelPoseLive(info) {
-  const cn = $('chip-reel-next'), cp = $('chip-reel-prev'), bar = $('sim-reel-hold');
+  const cn = $('chip-reel-next'), cp = $('chip-reel-prev');
   const rv = info && info.reel;
   const active = (info.mode === 'reel' || info.mode === 'reelDone') && rv && rv.pose;
   if (cn) cn.classList.toggle('is-active', !!(active && rv.kind === 'next'));
   if (cp) cp.classList.toggle('is-active', !!(active && rv.kind === 'prev'));
-  if (bar) {
-    const pct = active ? Math.round((info.mode === 'reelDone' ? 1 : rv.progress || 0) * 100) : 0;
-    bar.style.width = pct + '%';
-  }
 }
 
 function checkTouchTargets(allowCheck) {
@@ -1152,10 +1165,8 @@ function ensureTracker() {
     msg('Starting camera and model…');
     const camTask = (async () => {
       const tC0 = PERF ? performance.now() : 0;
-      // Ask for 60 fps everywhere. 'ideal' never fails: a 30 fps webcam simply gives 30. (Windows used to ask for 30
-      // only, which capped cameras that can do more.)
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 60 } },
+        video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: isWinPlatform ? 30 : 60 } },
         audio: false,
       });
       video.srcObject = stream;
@@ -1209,15 +1220,14 @@ window.addEventListener('keydown', (e) => {
   }
 });
 // ---- how frames reach the model ----
-// Handing the <video> element straight to MediaPipe makes it copy the camera frame into a GL texture and read it back,
-// which on some Windows GPU/driver combinations (hybrid graphics) costs far more than the model itself. Drawing the
-// frame into a small 2D canvas first avoids that path. Which one is faster depends on the machine, so the first run
-// alternates both on live frames and keeps the faster (remembered per machine).
-const PATH_KEY = 'air-control-path-v1';
+// Handing a <video> or <canvas> element to MediaPipe makes it upload the frame to a WebGL texture and call
+// gl.readPixels when running on CPU, which stalls hybrid-graphics Windows laptops. Passing raw ImageData skips
+// WebGL upload/readback completely on CPU. On first run we alternate 'video' vs 'imagedata' and keep the faster.
+const PATH_KEY = 'air-control-path-v2';
 const probeCanvas = document.createElement('canvas');
 const probeCtx = probeCanvas.getContext('2d', { willReadFrequently: true, alpha: false });
-let pathMode = 'video', pathBench = null, pathDecided = false, benchInfo = '', framesSeen = 0;
-try { const c = localStorage.getItem(PATH_KEY); if (c === 'video' || c === 'canvas') { pathMode = c; pathDecided = true; } } catch { }
+let pathMode = isWinPlatform ? 'imagedata' : 'video', pathBench = null, pathDecided = false, benchInfo = '', framesSeen = 0;
+try { const c = localStorage.getItem(PATH_KEY); if (c === 'video' || c === 'imagedata') { pathMode = c; pathDecided = true; } } catch { }
 let cpuProbeMs = 0, batInfo = '';
 function runCpuProbe() {                       // fixed amount of plain JS work: shows if the CPU is running slow (power saver / throttled)
   const t0 = performance.now(); let a = 0;
@@ -1228,13 +1238,13 @@ try { navigator.getBattery && navigator.getBattery().then((b) => { batInfo = b.c
 
 function pickSource() {
   let kind = pathMode;
-  if (pathBench) kind = pathBench.i % 2 === 0 ? 'video' : 'canvas';
-  if (kind === 'canvas') {
+  if (pathBench) kind = pathBench.i % 2 === 0 ? 'video' : 'imagedata';
+  if (kind === 'imagedata') {
     const ar = (video.videoWidth / video.videoHeight) || 4 / 3;
     const w = 256, h = Math.max(1, Math.round(w / ar));
     if (probeCanvas.width !== w || probeCanvas.height !== h) { probeCanvas.width = w; probeCanvas.height = h; }
     probeCtx.drawImage(video, 0, 0, w, h);
-    return { kind, el: probeCanvas };
+    return { kind, el: probeCtx.getImageData(0, 0, w, h) };
   }
   return { kind: 'video', el: video };
 }
@@ -1245,8 +1255,8 @@ function pathRecord(kind, dt) {
   (kind === 'video' ? pathBench.v : pathBench.c).push(dt);
   if (pathBench.v.length >= 8 && pathBench.c.length >= 8) {
     const mv = median(pathBench.v), mc = median(pathBench.c);
-    pathMode = mc < mv * 0.85 ? 'canvas' : 'video';
-    benchInfo = `video ${mv.toFixed(0)} ms vs canvas ${mc.toFixed(0)} ms -> ${pathMode}`;
+    pathMode = mc < mv * 0.9 ? 'imagedata' : 'video';
+    benchInfo = `video ${mv.toFixed(0)} ms vs imagedata ${mc.toFixed(0)} ms -> ${pathMode}`;
     try { localStorage.setItem(PATH_KEY, pathMode); } catch { }
     pathDecided = true; pathBench = null;
   }
@@ -1258,8 +1268,8 @@ function enableLiteMode() {
   if (liteMode) return;
   liteMode = true;
   const st = document.createElement('style');
-  // fps stayed low: drop the costly visual effects so the machine's time goes to hand tracking
-  st.textContent = '*,*::before,*::after{animation-duration:.001s!important;transition-duration:0s!important;filter:none!important;box-shadow:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;text-shadow:none!important}';
+  // fps stayed low: drop costly blur/shadow/ambient animations while keeping the reel scroll transition intact
+  st.textContent = '*,*::before,*::after{animation-duration:.001s!important;filter:none!important;box-shadow:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;text-shadow:none!important}*:not(.reel-track){transition-duration:0s!important}';
   document.head.appendChild(st);
 }
 function downscaleCamera() {
@@ -1302,7 +1312,6 @@ function statsTick(detectDt, now, frameMs = 0) {
   }
   window.__air = { path: pathMode, bench: benchInfo, cpuProbeMs: +cpuProbeMs.toFixed(1), battery: batInfo, fps, detectAvgMs: +avg.toFixed(1), frameAvgMs: +frameAvg.toFixed(1), gl: glStatus, lite: liteMode, detectMaxMs: +stats.detMax.toFixed(1), delegate: activeDelegate, tuning: !!tune, cam: camInfo };
   renderDebug(fps, avg, frameAvg);
-  if (false) document.title = `Air Control · ${fps} fps · ${activeDelegate}${tune ? ' (testing)' : ''} ${avg.toFixed(1)} ms (max ${stats.detMax.toFixed(0)}) · frame ${frameAvg.toFixed(0)} ms · ${camInfo} · ${screenSize.w}x${screenSize.h} · gl:${glStatus || '?'}${liteMode ? ' · lite' : ''}`;
   stats.frames = 0; stats.detSum = 0; stats.detMax = 0; stats.frameSum = 0; stats.t0 = now;
 }
 

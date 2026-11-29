@@ -22,7 +22,7 @@ class CursorDriver {
     this.platform = o.platform || process.platform;
     this.glide = o.glide !== false;
     this.tau = o.tauMs ?? 20;                       // glide time constant (ms); lower = snappier, higher = smoother
-    this.extHold = o.extHoldMs ?? 600;              // hand stays out of the way this long after the last physical movement
+    this.extHold = o.extHoldMs ?? 1200;             // hand stays out of the way this long after the last physical movement
     this.detectExternal = o.detectExternal !== false;
     this.stepMs = o.stepMs ?? 6;
     this.now = o.now || (() => Number(process.hrtime.bigint() / 1000n) / 1000);

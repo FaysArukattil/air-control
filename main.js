@@ -437,6 +437,13 @@ async function createWindow() {
     win.show();
     ensureAccessibilityAccess();
   });
+  win.on('minimize', () => { releaseIfDown(); });
+  win.on('blur', () => { releaseIfDown(); });
+  win.on('close', () => { releaseIfDown(); });
+  win.on('closed', () => {
+    win = null;
+    if (osd && !osd.isDestroyed()) osd.close();
+  });
   win.webContents.on('did-finish-load', async () => {
     const nutOk = await nutPromise;
     const accessibilityOk = process.platform !== 'darwin' || systemPreferences.isTrustedAccessibilityClient(false);
