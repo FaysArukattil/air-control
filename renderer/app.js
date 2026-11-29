@@ -1000,7 +1000,7 @@ bridge.onInit((d) => {
 });
 
 // ---------- camera + model ----------
-const DELEGATE_KEY = isMacPlatform ? 'air-control-delegate-v1' : 'air-control-delegate-win-v3';
+const DELEGATE_KEY = isMacPlatform ? 'air-control-delegate-v1' : 'air-control-delegate-win-v4';
 const GPU_TIMEOUT_MS = isMacPlatform ? 3500 : 6000;
 let perfVideoFrame = false, perfLandmark = false, perfMoved = false;
 let perfFrameCount = 0, perfDetectSum = 0, perfTotalSum = 0;
@@ -1317,7 +1317,7 @@ const winCam = {
   lut: null, mode: 'auto', expTarget: null, lowAutoSecs: 0,
   tunedAt: 0, settledAt: 0, tunerBusy: false, tunedFinal: false,
   tried720: false, switched720: false, lumaSeq: 0,
-  camFps: 0, trial720: '', triedUvcUnlock: false, tried320: false, trial320: '', manualAt: 0, baseCamFps: 0, verified: false, giveUp: false, briSteps: 0, gainEma: null, darkSecs: 0, expStepped: false, flatSecs: 0,
+  camFps: 0, trial720: '', triedUvcUnlock: false, uvcUnlockWorked: false, tried320: false, trial320: '', manualAt: 0, baseCamFps: 0, verified: false, giveUp: false, briSteps: 0, gainEma: null, darkSecs: 0, expStepped: false, flatSecs: 0,
   // Stage-1 diagnostic: each decision tuneWinCamera() makes is appended here (capped at 30 entries).
   tuneLog: [],
 };
@@ -1472,10 +1472,28 @@ async function tuneWinCamera(fps, now) {
     // This keeps Auto Exposure + Auto Analog Gain active (bright picture) while locking FPS near 30!
     if (!winCam.triedUvcUnlock && bridge.winUnlockCamFps) {
       winCam.triedUvcUnlock = true;
+      let uvcWorked = false;
       await busy(async () => {
         const res = await bridge.winUnlockCamFps();
         tlog('uvc-unlock', res || {});
+        // If DirectShow reported at least one camera success (hrSet=0), mark uvc as working.
+        // After the next tick, if camFps jumps ≥20, we skip manual shutter forever (giveUp stays false).
+        // If not, the normal fallback chain (720p, 320p, manual) runs as before.
+        const detail = res?.detail ?? '';
+        uvcWorked = /,set=0/.test(detail) || /,exp=0/.test(detail);
       });
+      // Give the driver 2 extra seconds to ramp up before judging. Meanwhile mark that unlock ran.
+      if (uvcWorked) {
+        winCam.uvcUnlockWorked = true;
+        winCam.settledAt = performance.now(); // reset the settle timer so tuner waits before checking fps again
+      }
+      return;
+    }
+    // UVC unlock already ran and succeeded — if camera is still slow it's not from AutoExposurePriority.
+    // In that case skip the step-by-step fallback chain: manual shutter on this camera only crushes the image.
+    if (winCam.uvcUnlockWorked) {
+      tlog('uvc-worked-but-still-slow', { camFps });
+      winCam.giveUp = true; // don't keep trying; stay on auto, let the WebGL enhancer handle visibility
       return;
     }
 
@@ -1526,29 +1544,11 @@ async function tuneWinCamera(fps, now) {
         winCam.mode = 'manual'; winCam.expTarget = after.exposureTime ?? exp;
         winCam.manualAt = performance.now(); winCam.verified = false;
         tlog('manual-active', { expTarget: winCam.expTarget, rawLuma: winCam.rawLuma, p5: winCam.p5, p95: winCam.p95 });
-
-        // Immediately max brightness & analog gain so short shutter doesn't crush shadows.
-        // The 2.2s verification window would be too late — the frame stays dark for 2+ seconds
-        // which confuses the enhancer (span=2 means quantization noise only).
-        const hasBri = !!(winCaps.brightness);
-        tlog('bri-caps', { hasBri, briMin: winCaps.brightness?.min, briMax: winCaps.brightness?.max, hasIso: !!winCaps.iso, hasExpComp: !!winCaps.exposureCompensation });
-        if (hasBri && winCam.briSteps === 0) {
-          const c = winCaps.brightness;
-          const curBri = winTrack.getSettings?.().brightness ?? ((c.min ?? 0) + (c.max ?? 255)) / 2;
-          rememberBrightnessBase(curBri);
-          if (await tryWinConstraint({ brightness: snapCap(c, c.max ?? 255) })) {
-            winCam.briSteps++;
-            tlog('bri-immediate-max', { max: c.max, rawLuma: winCam.rawLuma });
-          } else {
-            winCam.briSteps = 99;   // driver doesn't allow it: stop trying
-            tlog('bri-not-adjustable');
-          }
-        }
-        // Also boost exposureCompensation if available (raises analog gain without slowing shutter)
-        if (winCaps.exposureCompensation) {
-          await tryWinConstraint({ exposureCompensation: snapCap(winCaps.exposureCompensation, winCaps.exposureCompensation.max ?? 2) });
-          tlog('expcomp-max', { max: winCaps.exposureCompensation.max });
-        }
+        // Note: do NOT set brightness=max here. On UVC cameras like this one, `brightness` is a
+        // post-processing offset (adds a grey pedestal) rather than analog gain — it desaturates
+        // the image and confuses subsequent runs. If brightness is needed, the incremental
+        // bri-step loop below raises it only when rawLuma actually stays below 95.
+        tlog('bri-caps', { hasBri: !!(winCaps.brightness), briMin: winCaps.brightness?.min, briMax: winCaps.brightness?.max, hasIso: !!winCaps.iso, hasExpComp: !!winCaps.exposureCompensation });
       } else {
         tlog('manual-rejected-by-driver', { afterMode: after.exposureMode });
       }
@@ -1735,7 +1735,7 @@ function updateWinStats(detectDt, now) {
 
   if (winCam.p95 >= 70 || winEnhancer?.active) winCam.darkSecs = 0;
   if (debugOverlay && activeView === 'live' && $('last')) {
-    $('last').textContent = `v1.0.29 · ${fps} fps (cam ${winCam.camFps}) · ${activeDelegate} ${avg.toFixed(0)}ms · ${expStr} · bri+${winCam.briSteps} · ${enhStr} · L${winCam.p5}/${winCam.rawLuma}/${winCam.p95}`;
+    $('last').textContent = `v1.0.30 · ${fps} fps (cam ${winCam.camFps}) · ${activeDelegate} ${avg.toFixed(0)}ms · ${expStr} · bri+${winCam.briSteps} · ${enhStr} · L${winCam.p5}/${winCam.rawLuma}/${winCam.p95}`;
   } else if (winCam.p95 < 70 && (!winEnhancer?.active || (winCam.p95 - winCam.p5) < 2) && ++winCam.darkSecs >= 4 && activeView === 'live' && $('last')) {
     $('last').textContent = 'Camera image is very dark. Turn on a light or face a window.';
   } else if (winStats.lowSecs >= 4 && activeView === 'live' && $('last')) {
