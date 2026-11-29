@@ -39,14 +39,16 @@ void main() {
   gl_Position = vec4(aPos, 0.0, 1.0);
 }`;
 
-// ─── Pass 1: RGBA16F Temporal Accumulation ──────────────────────────────────
+// ─── Pass 1: RGBA16F Temporal Accumulation (3x3 Box Motion + TAA Clamp) ──────
 // Accumulates frames in floating point.
 // uDark: per-channel dark current offset (R,G,B) to subtract before accumulation.
 // uWeight: blend weight for current frame (high = fast, low = more averaging).
+// uTexel: 1/w, 1/h for 3x3 neighborhood sampling.
 const FS_TEMPORAL = `#version 300 es
 precision highp float;
 uniform sampler2D uCurr;
 uniform sampler2D uPrev;
+uniform vec2 uTexel;
 uniform float uFirst;
 uniform float uWeight;
 uniform vec3 uDark;
@@ -60,13 +62,39 @@ void main() {
     return;
   }
   vec3 prev = texture(uPrev, vUv).rgb;
-  float diff = length(curr - prev);
-  // Motion-adaptive: use heavy accumulation on static background, fast update on hand movement.
-  // Diff is on the dark-calibrated linear signal (values ~0.02–0.10 in a dim room).
-  // 0.004 ≈ 1/255 — just above single-pixel quantization noise.
-  // 0.018 ≈ 4-5/255 — any real finger movement easily exceeds this.
-  float alpha = mix(uWeight, 0.98, smoothstep(0.004, 0.018, diff));
-  outColor = vec4(mix(prev, curr, alpha), 1.0);
+
+  // 3x3 neighborhood of current frame: cuts uncorrelated shot noise 3x for motion check
+  // and gives local [minC, maxC] bounds for TAA history clamping (eliminates ghosting).
+  vec3 currSum = curr;
+  vec3 minC = curr;
+  vec3 maxC = curr;
+  for (int dy = -1; dy <= 1; dy++) {
+    for (int dx = -1; dx <= 1; dx++) {
+      if (dx == 0 && dy == 0) continue;
+      vec3 s = max(texture(uCurr, vUv + vec2(float(dx), float(dy)) * uTexel).rgb - uDark, 0.0);
+      currSum += s;
+      minC = min(minC, s);
+      maxC = max(maxC, s);
+    }
+  }
+  vec3 currAvg = currSum / 9.0;
+
+  // 5-tap neighborhood average of previous accumulated frame
+  vec3 prevAvg = (
+    prev +
+    texture(uPrev, vUv + vec2( uTexel.x, 0.0)).rgb +
+    texture(uPrev, vUv + vec2(-uTexel.x, 0.0)).rgb +
+    texture(uPrev, vUv + vec2(0.0,  uTexel.y)).rgb +
+    texture(uPrev, vUv + vec2(0.0, -uTexel.y)).rgb
+  ) * 0.2;
+
+  // Box-averaged motion difference: ignores single-pixel shot noise, catches real hand motion.
+  float boxDiff = length(currAvg - prevAvg);
+  float alpha = mix(uWeight, 0.94, smoothstep(0.006, 0.022, boxDiff));
+
+  // TAA neighborhood clamping: prev cannot leave a ghost outside current local bounds.
+  vec3 prevClamped = clamp(prev, minC - vec3(0.015), maxC + vec3(0.015));
+  outColor = vec4(mix(prevClamped, curr, alpha), 1.0);
 }`;
 
 // ─── Pass 2: Zero-DCE Light Curve ───────────────────────────────────────────
@@ -129,15 +157,15 @@ void main() {
   offsets[3] = vec2( 0.0, -1.0) * uTexel;
   for (int i = 0; i < 4; i++) {
     vec3 n = texture(uIn, vUv + offsets[i]).rgb;
-    float w = exp(-abs(luma(n) - lc) * 22.0);
+    float w = exp(-abs(luma(n) - lc) * 14.0);
     sum  += n * w;
     wSum += w;
   }
   vec3 d = sum / wSum;
-  // White-balance: boost R and B, reduce G to remove green-cast amplified by gain
-  d *= vec3(1.08, 0.86, 1.06);
-  // Soft Reinhard shoulder prevents clipping bright highlights
-  d = d / (1.0 + d * 0.35);
+  // White-balance: gently reduce green cast amplified by gain without clipping skin highlights
+  d *= vec3(1.06, 0.88, 1.06);
+  // Soft Reinhard shoulder preserves finger/palm crease contrast while preventing highlight clip
+  d = d / (1.0 + d * 0.28);
   outColor = vec4(clamp(d, 0.0, 1.0), 1.0);
 }`;
 
@@ -224,7 +252,7 @@ export class WinLowLightEnhancer {
     this.darkB = 0;
     // Frame counter for warm-up (blend weight ramps from 1.0 → steadyWeight)
     this.frameCount = 0;
-    this.steadyWeight = 0.07;  // 1/0.07 ≈ 14-frame effective window → √14 ≈ 3.7× SNR
+    this.steadyWeight = 0.12;  // ~8-frame effective window on static pixels (SNR ≈ √8 ≈ 2.8×)
 
     this._init();
   }
@@ -265,11 +293,12 @@ export class WinLowLightEnhancer {
       }
 
       // Uniform locations — Pass 1 (temporal)
-      this.uCurr   = gl.getUniformLocation(this.progTemp, 'uCurr');
-      this.uPrev   = gl.getUniformLocation(this.progTemp, 'uPrev');
-      this.uFirst  = gl.getUniformLocation(this.progTemp, 'uFirst');
-      this.uWeight = gl.getUniformLocation(this.progTemp, 'uWeight');
-      this.uDark   = gl.getUniformLocation(this.progTemp, 'uDark');
+      this.uCurr      = gl.getUniformLocation(this.progTemp, 'uCurr');
+      this.uPrev      = gl.getUniformLocation(this.progTemp, 'uPrev');
+      this.uTexelTemp = gl.getUniformLocation(this.progTemp, 'uTexel');
+      this.uFirst     = gl.getUniformLocation(this.progTemp, 'uFirst');
+      this.uWeight    = gl.getUniformLocation(this.progTemp, 'uWeight');
+      this.uDark      = gl.getUniformLocation(this.progTemp, 'uDark');
 
       // Pass 2 (Zero-DCE)
       this.uAccumZ  = gl.getUniformLocation(this.progZdce, 'uAccum');
@@ -406,9 +435,8 @@ export class WinLowLightEnhancer {
     // Pre-gain: at rawLuma=12 → ≈4.76×; at rawLuma=24 → ≈2.1×; at rawLuma=60 → 1.0×
     const preGain = Math.min(12.0, Math.max(1.0, 0.20 / signalMean));
     const xIn = Math.min(signalMean * preGain, 0.95);
-    // Target 0.72 pre-shoulder: after Reinhard (x/(1+0.35x)) → ~0.58 (148/255) final.
-    // This is bright enough for consistent BlazePalm detection.
-    const targetOut = 0.72;
+    // Target 0.65 pre-shoulder: brightens dark hands without flattening finger-crease contrast.
+    const targetOut = 0.65;
     const denom = 8 * xIn * (1 - xIn);
     const alphaRaw = denom > 0.001 ? (targetOut - xIn) / denom : 0.60;
     const zdceAlpha = Math.min(0.95, Math.max(0.05, alphaRaw));
@@ -429,6 +457,7 @@ export class WinLowLightEnhancer {
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, this.texAccum[this.ping]);
     gl.uniform1i(this.uPrev, 1);
+    gl.uniform2f(this.uTexelTemp, 1 / w, 1 / h);
     gl.uniform1f(this.uFirst, this.firstFrame ? 1.0 : 0.0);
     gl.uniform1f(this.uWeight, weight);
     gl.uniform3f(this.uDark, this.darkR, this.darkG, this.darkB);
