@@ -71,14 +71,14 @@ void main() {
   // Soft shoulder prevents lit skin/palm highlights from clipping flat to 1.0 (white), keeping finger edges crisp for MediaPipe.
   float y = max(luma(denoised), 0.004);
   float yRaw = max((y - uBlack) / max(uSpan, 0.04), 0.0);
-  float yNorm = clamp(yRaw / (1.0 + max(yRaw - 0.72, 0.0) * 0.65), 0.0, 1.0);
+  float yNorm = clamp(yRaw / (1.0 + max(yRaw - 0.78, 0.0) * 0.55), 0.0, 1.0);
   float yLift = pow(yNorm, uGamma);
 
-  // Scale chroma proportionally with luma gain so dim scenes stay full-color instead of turning B&W,
-  // while fading chroma near true black or when signal span is near-zero noise.
+  // Keep chroma scaling moderate (<= 2.2) and gate out near-black shadows (yNorm < 0.08) so
+  // 8-bit dark-current green/purple sensor bias is never amplified into a color cast.
   vec3 chroma = denoised - vec3(y);
-  float chromaScale = clamp(yLift / max(y - uBlack * 0.75, 0.03), 1.0, 6.5);
-  float chromaKeep = smoothstep(0.015, 0.05, uSpan) * smoothstep(0.0, 0.08, yLift);
+  float chromaScale = clamp(yLift / max(y, 0.05), 1.0, 2.2);
+  float chromaKeep = smoothstep(0.015, 0.05, uSpan) * smoothstep(0.08, 0.35, yNorm);
   vec3 finalRgb = clamp(vec3(yLift) + chroma * chromaScale * chromaKeep, 0.0, 1.0);
   outColor = vec4(finalRgb, 1.0);
 }`;
@@ -250,10 +250,10 @@ export class WinLowLightEnhancer {
     if (this.w !== w || this.h !== h) this._resize(w, h);
 
     // Smooth black-level pedestal & contrast span so exposure never pumps/flickers.
-    // Leave headroom above p95 (1.65x span, floor 18) so lit skin/palm never clips flat to white.
+    // Leave headroom above p95 (1.35x span, floor 14) so lit skin/palm is bright without clipping flat.
     const blackTarget = Math.max(0, (p5 - 1) / 255);
     const rawSpan = Math.max(p95 - p5, 1);
-    const spanTarget = Math.max(rawSpan * 1.65, 18) / 255;
+    const spanTarget = Math.max(rawSpan * 1.35, 14) / 255;
     if (this.firstFrame) {
       this.blackEma = blackTarget;
       this.spanEma = spanTarget;
@@ -261,7 +261,7 @@ export class WinLowLightEnhancer {
       this.blackEma = this.blackEma * 0.85 + blackTarget * 0.15;
       this.spanEma = this.spanEma * 0.85 + spanTarget * 0.15;
     }
-    const gamma = rawLuma < 35 ? 0.58 : rawLuma < 85 ? 0.68 : rawLuma < 120 ? 0.80 : 0.90;
+    const gamma = rawLuma < 35 ? 0.50 : rawLuma < 85 ? 0.62 : rawLuma < 120 ? 0.78 : 0.90;
 
     gl.bindVertexArray(this.vao);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
