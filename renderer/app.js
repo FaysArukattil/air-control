@@ -1,8 +1,10 @@
 import { GestureEngine, DEFAULTS } from './gestures.mjs';
 import { GESTURES, GESTURE_BY_ID, startHandAnimationLoop, preloadClip, scheduleIdlePreload, wakeHandAnimations } from './handAnim.js';
+import { WinLowLightEnhancer } from './winEnhance.js';
 
 const $ = (id) => document.getElementById(id);
 const video = $('video'), canvas = $('overlay'), ctx = canvas.getContext('2d');
+const winPreview = $('win-preview');
 const pipCanvas = $('pip-canvas'), pipCtx = pipCanvas.getContext('2d');
 const msg = (text, err = false) => { $('msg').textContent = text; $('msg').className = err ? 'err' : ''; };
 
@@ -1011,31 +1013,36 @@ let detectErrors = 0, recovering = false;
 let camInfo = '';
 let debugOverlay = false;
 try { debugOverlay = localStorage.getItem('air-control-debug') === '1'; } catch { }
+/** Copy full camera & performance diagnostic JSON to clipboard (shared by Ctrl+Shift+C and Copy Logs button). */
+function copyDiagnostics(btnEl = null) {
+  try {
+    const diag = {
+      timestamp: new Date().toISOString(),
+      platform: navigator.platform,
+      userAgent: navigator.userAgent,
+      ...(window.__air || { note: 'Tracking not started yet' }),
+    };
+    const json = JSON.stringify(diag, null, 2);
+    navigator.clipboard.writeText(json).then(() => {
+      const el = $('last');
+      if (el) { const prev = el.textContent; el.textContent = 'Logs copied to clipboard!'; setTimeout(() => { if (el.textContent === 'Logs copied to clipboard!') el.textContent = prev; }, 3000); }
+      if (btnEl) { const orig = btnEl.textContent; btnEl.textContent = 'Copied!'; setTimeout(() => { btnEl.textContent = orig; }, 2000); }
+    }).catch(() => {
+      console.log('[air-control diagnostics]', json);
+      const el = $('last'); if (el) el.textContent = 'Logs printed to DevTools console (F12).';
+    });
+  } catch { }
+}
+$('copy-logs')?.addEventListener('click', () => copyDiagnostics($('copy-logs')));
+
 window.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'd') {
     debugOverlay = !debugOverlay;
     try { localStorage.setItem('air-control-debug', debugOverlay ? '1' : '0'); } catch { }
     if (!debugOverlay && $('last')) $('last').textContent = '';
   }
-  // Ctrl/Cmd+Shift+C: copy full camera diagnostic JSON to clipboard (Windows only, no-op on macOS).
-  // Share the output with developers when troubleshooting low-FPS issues.
-  if (!isMacPlatform && (e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'c') {
-    try {
-      const diag = {
-        appVersion: typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'unknown',
-        platform: navigator.platform,
-        userAgent: navigator.userAgent,
-        ...window.__air,
-      };
-      navigator.clipboard.writeText(JSON.stringify(diag, null, 2)).then(() => {
-        const el = $('last');
-        if (el) { const prev = el.textContent; el.textContent = '📋 Diagnostics copied! Paste in GitHub issue.'; setTimeout(() => { el.textContent = prev; }, 3000); }
-      }).catch(() => {
-        // Clipboard may be blocked; fall back to console for the user.
-        console.log('[air-control diagnostics]', JSON.stringify(window.__air, null, 2));
-        const el = $('last'); if (el) el.textContent = 'Diagnostics logged to DevTools console (F12).';
-      });
-    } catch { }
+  if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'c') {
+    copyDiagnostics();
   }
 });
 
@@ -1252,6 +1259,7 @@ lumaCanvas.width = 16; lumaCanvas.height = 12;
 const lumaCtx = lumaCanvas.getContext('2d', { willReadFrequently: true, alpha: false });
 const lumaSamples = new Uint8Array(16 * 12);
 let winTrack = null, winCaps = null;
+const winEnhancer = !isMacPlatform && winPreview ? new WinLowLightEnhancer(winPreview) : null;
 const winCam = {
   rawLuma: 128, p5: 10, p95: 200,
   scale: 1.0, black: 0, appliedScale: 1.0, appliedBlack: 0, liftActive: false,
@@ -1404,13 +1412,19 @@ async function tuneWinCamera(fps, now) {
     tlog('try-manual-shutter', { baseCamFps: camFps, canManual });
     await busy(async () => {
       await tryWinConstraint({ exposureMode: 'manual' });
-      const exp = snapCap(winCaps.exposureTime, 290);
+      const exp = snapCap(winCaps.exposureTime, 312);
       await tryWinConstraint({ exposureTime: exp });
+      // If camera exposes ISO / gain, raise it immediately so manual shutter doesn't crush shadows
+      if (winCaps.iso) {
+        const isoTarget = snapCap(winCaps.iso, winCaps.iso.max ?? 1600);
+        const isoOk = await tryWinConstraint({ iso: isoTarget });
+        tlog('try-iso', { isoTarget, isoOk });
+      }
       const after = winTrack.getSettings?.() || {};
       if (after.exposureMode === 'manual') {
         winCam.mode = 'manual'; winCam.expTarget = after.exposureTime ?? exp;
         winCam.manualAt = performance.now(); winCam.verified = false;
-        tlog('manual-active', { expTarget: winCam.expTarget });
+        tlog('manual-active', { expTarget: winCam.expTarget, rawLuma: winCam.rawLuma, p5: winCam.p5, p95: winCam.p95 });
       } else {
         tlog('manual-rejected-by-driver', { afterMode: after.exposureMode });
       }
@@ -1436,8 +1450,8 @@ async function tuneWinCamera(fps, now) {
     return;
   }
   // The short shutter made the picture dark: win brightness back with the camera's own brightness control
-  // (no frame-rate cost) in a few small steps; the software lift covers whatever is left.
-  if (winCam.verified && winCaps.brightness && winCam.rawLuma < 90 && winCam.briSteps < 5) {
+  // (no frame-rate cost) immediately without waiting 3.5s; the WebGL2 enhancer covers whatever is left.
+  if (winCaps.brightness && winCam.rawLuma < 95 && winCam.briSteps < 6) {
     const c = winCaps.brightness, cur = winTrack.getSettings?.().brightness ?? (((c.min ?? 0) + (c.max ?? 255)) / 2);
     const step = c.step || 1, span = (c.max ?? 255) - (c.min ?? 0);
     if (cur < (c.max ?? 255) - step) {
@@ -1459,6 +1473,29 @@ function getDetectInput() {
   if (isMacPlatform) return video;
   const vw = video.videoWidth, vh = video.videoHeight;
   if (!vw || !vh) return video;
+
+  // Prefer the zero-readback WebGL2 computational low-light pipeline whenever the image is dim OR low-contrast
+  // (e.g. compressed pedestal L65/67/69 in manual-shutter mode).
+  const needEnhance = winCam.p95 < 150 || winCam.rawLuma < 115 || (winCam.p95 - winCam.p5) < 45;
+  if (needEnhance && winEnhancer?.ok) {
+    const enh = winEnhancer.process(video, winCam.p5, winCam.p95, winCam.rawLuma);
+    if (enh) {
+      if (winPreview && winPreview.hidden) winPreview.hidden = false;
+      if (video.style.filter) video.style.filter = '';
+      if (activeDelegate === 'CPU') {
+        const w = Math.min(enh.width, 384), h = Math.max(1, Math.round(w * (enh.height / enh.width)));
+        if (detectCanvas.width !== w || detectCanvas.height !== h) { detectCanvas.width = w; detectCanvas.height = h; }
+        detectCtx.drawImage(enh, 0, 0, w, h);
+        return detectCtx.getImageData(0, 0, w, h);
+      }
+      return enh;
+    }
+  } else if (winEnhancer?.active) {
+    winEnhancer.reset();
+    if (winPreview && !winPreview.hidden) winPreview.hidden = true;
+  }
+
+  // Fallback CPU LUT path if WebGL2 enhancer is unavailable or disabled
   const needLift = winCam.liftActive && winCam.lut;
   if (activeDelegate === 'CPU' || needLift) {
     const maxW = activeDelegate === 'CPU' ? 384 : 480;
@@ -1503,7 +1540,11 @@ function updateWinStats(detectDt, now) {
     fps, camFps: winCam.camFps, detectAvgMs: +avg.toFixed(1), delegate: activeDelegate, cam: camInfo, lowFpsMode, briSteps: winCam.briSteps,
     expMode: winCam.mode, expTarget: winCam.expTarget, rawLuma: winCam.rawLuma,
     p5: winCam.p5, p95: winCam.p95, scale: +winCam.scale.toFixed(2),
-    // Stage-1 diagnostic fields — not shown in the small overlay but available via JSON.stringify(window.__air)
+    enhActive: !!winEnhancer?.active,
+    enhMs: winEnhancer?.active ? +winEnhancer.lastMs.toFixed(2) : 0,
+    enhBlack: winEnhancer?.active ? Math.round(winEnhancer.blackEma * 255) : 0,
+    enhSpan: winEnhancer?.active ? Math.round(winEnhancer.spanEma * 255) : 0,
+    // Stage-1 diagnostic fields — not shown in the small overlay but available via Copy Logs / Ctrl+Shift+C
     giveUp: winCam.giveUp,
     camLabel: winTrack?.label ?? null,
     glRenderer: probeGL().renderer,
@@ -1525,11 +1566,12 @@ function updateWinStats(detectDt, now) {
     lowFpsMode = false;
     applySettings();
   }
-  if (winCam.p95 >= 70) winCam.darkSecs = 0;
+  if (winCam.p95 >= 70 || winEnhancer?.active) winCam.darkSecs = 0;
   if (debugOverlay && activeView === 'live' && $('last')) {
     const expStr = winCam.mode === 'manual' ? `exp:${winCam.expTarget}` : 'auto';
-    $('last').textContent = `${fps} fps (cam ${winCam.camFps}) · ${activeDelegate} ${avg.toFixed(0)}ms · ${expStr} · bri+${winCam.briSteps} · lift x${winCam.scale.toFixed(2)} · L${winCam.p5}/${winCam.rawLuma}/${winCam.p95}`;
-  } else if (winCam.p95 < 70 && ++winCam.darkSecs >= 4 && activeView === 'live' && $('last')) {
+    const enhStr = winEnhancer?.active ? `enh B${Math.round(winEnhancer.blackEma * 255)}/S${Math.round(winEnhancer.spanEma * 255)}` : `lift x${winCam.scale.toFixed(2)}`;
+    $('last').textContent = `${fps} fps (cam ${winCam.camFps}) · ${activeDelegate} ${avg.toFixed(0)}ms · ${expStr} · bri+${winCam.briSteps} · ${enhStr} · L${winCam.p5}/${winCam.rawLuma}/${winCam.p95}`;
+  } else if (winCam.p95 < 70 && (!winEnhancer?.active || (winCam.p95 - winCam.p5) < 2) && ++winCam.darkSecs >= 4 && activeView === 'live' && $('last')) {
     $('last').textContent = 'Camera image is very dark. Turn on a light or face a window.';
   } else if (winStats.lowSecs >= 4 && activeView === 'live' && $('last')) {
     winStats.shownHint = true;
@@ -1642,7 +1684,8 @@ function drawLandmarksOn(targetCanvas, targetCtx, lm, color, info, drawVideoBg =
   if (targetCanvas.width !== vw || targetCanvas.height !== vh) { targetCanvas.width = vw; targetCanvas.height = vh; }
   targetCtx.clearRect(0, 0, vw, vh);
   if (drawVideoBg) {
-    targetCtx.drawImage(video, 0, 0, vw, vh);
+    const src = (!isMacPlatform && winEnhancer?.active) ? winEnhancer.canvas : video;
+    targetCtx.drawImage(src, 0, 0, vw, vh);
   }
   if (!lm) return;
 

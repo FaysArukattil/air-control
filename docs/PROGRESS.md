@@ -221,12 +221,17 @@ Recorded retroactively from git history so the baseline before Phase 5 is exact:
   - Added `AIR_WIN_DSHOW=1` env flag in `main.js` (Windows only): appends `MediaFoundationVideoCapture` to the disabled-features list forcing DirectShow fallback. A/B test: `AIR_WIN_DSHOW=1 npm start` (PowerShell: `$env:AIR_WIN_DSHOW='1'; & "$env:LOCALAPPDATA\Programs\Air Control\Air Control.exe"`).
   - Removed extra `windows-diag.yml` workflow and shipped Stage 1 diagnostics in `v1.0.20` via standard `.github/workflows/release.yml` so Windows can install directly via `install-windows.ps1` without GitHub login.
   - `npm test` → **148/148 gesture tests pass**. macOS path unchanged.
-- [ ] **Stage 2**: Fix capture-level 8 FPS ceiling on Windows — *pending Stage 1 telemetry from Windows hardware*
-- [ ] **Stage 3**: GPU Computational Low-Light Pipeline (WebGL2/WebGPU motion-aware temporal 3DNR + adaptive tone curve, zero CPU `getImageData` readback)
-- [ ] **Stage 4**: Inference pipeline check / upgrade if ML inference bottlenecks on any device (DirectML / ONNX / WebGPU vs MediaPipe WebGL/WASM)
+- [x] **Stage 2 / 3 (`v1.0.21`)**: Hardware telemetry + WebGL2 Computational Low-Light Pipeline + `Copy Logs` button
+  - **Observed Windows `v1.0.20` telemetry:** `29 fps (cam 29) · GPU 14ms · exp:312.5 · bri+0 · lift x1.25 · L65/67/69`. Manual shutter unlocked **29 fps** and **GPU 14 ms**, proving Stage 4 (ONNX/DirectML) is not needed, but the sensor output was crushed into a flat `65..69` pedestal so the old `1.25×` multiplier left the hand invisible.
+  - Created `renderer/winEnhance.js` (`WinLowLightEnhancer`): zero-readback WebGL2 ping-pong FBO **motion-adaptive temporal 3DNR** + 5-tap edge-preserving spatial micro-denoise + **adaptive black-level pedestal subtraction & contrast stretch + gamma lift**.
+  - Added `<canvas id="win-preview">` in `renderer/index.html` and wired `WinLowLightEnhancer` into `getDetectInput()` and `drawLandmarksOn()` (Practice PiP) on `!isMacPlatform`.
+  - Updated `tuneWinCamera()` to try `winCaps.iso` when entering manual shutter and allow `briSteps` immediately without waiting 3.5 s.
+  - Added **Copy Logs** button (`#copy-logs`) in the Live footer (shared `copyDiagnostics()` helper with `Ctrl+Shift+C`).
+- [ ] **Stage 4**: Inference pipeline check / upgrade if ML inference bottlenecks on any device (not needed on tested hardware — `GPU 14ms`)
 - [ ] **Stage 5**: End-to-end verification (`npm test`, macOS regression smoke test, Windows 30+ FPS & low-light hand-tracking verification)
 
 ## Last updated
 - 2026-11-29 15:58 IST — Completed Stage 0 research & established Phase 5 systematic tracking and multi-agent handoff (`docs/PHASE5-WINDOWS-30FPS.md`).
 - 2026-11-29 16:05 IST — Completed Stage 1 Windows diagnostic instrumentation (commit `91bed59`). Awaiting Ctrl+Shift+C output from Windows laptop before Stage 2.
 - 2026-11-29 16:19 IST — Removed extra `windows-diag.yml` workflow, bumped to `v1.0.20`, and tagged `v1.0.20` so `release.yml` publishes Stage 1 publicly for `install-windows.ps1` (no GitHub login needed on Windows).
+- 2026-11-29 16:32 IST — Observed Windows `29 fps (cam 29) · GPU 14ms · exp:312.5 · L65/67/69`; implemented `WinLowLightEnhancer` (WebGL2 temporal 3DNR + black-level/contrast stretch), `Copy Logs` button, and `iso`/immediate `briSteps` in `v1.0.21`.
