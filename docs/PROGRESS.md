@@ -235,3 +235,4 @@ Recorded retroactively from git history so the baseline before Phase 5 is exact:
 - 2026-11-29 16:05 IST — Completed Stage 1 Windows diagnostic instrumentation (commit `91bed59`). Awaiting Ctrl+Shift+C output from Windows laptop before Stage 2.
 - 2026-11-29 16:19 IST — Removed extra `windows-diag.yml` workflow, bumped to `v1.0.20`, and tagged `v1.0.20` so `release.yml` publishes Stage 1 publicly for `install-windows.ps1` (no GitHub login needed on Windows).
 - 2026-11-29 16:32 IST — Observed Windows `29 fps (cam 29) · GPU 14ms · exp:312.5 · L65/67/69`; implemented `WinLowLightEnhancer` (WebGL2 temporal 3DNR + black-level/contrast stretch), `Copy Logs` button, and `iso`/immediate `briSteps` in `v1.0.21`.
+- 2026-11-29 16:41 IST — Fixed blue-channel pedestal clipping in `winEnhance.js` (luma-preserving stretch + low-light chroma suppression) and added live start-to-end scrolling `Logs` panel + `timeline[]` export in `v1.0.22`.

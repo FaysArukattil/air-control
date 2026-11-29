@@ -67,13 +67,19 @@ void main() {
   float w3 = exp(-abs(luma(n3) - lc) * 28.0);
   vec3 denoised = (c + n0 * w0 + n1 * w1 + n2 * w2 + n3 * w3) / (1.0 + w0 + w1 + w2 + w3);
 
-  // Black-level pedestal subtraction + adaptive contrast stretch + shadow lift curve
-  vec3 stretched = clamp((denoised - vec3(uBlack)) / max(uSpan, 0.035), 0.0, 1.0);
-  vec3 lifted = pow(stretched, vec3(uGamma));
+  // Luma-preserving black-level subtraction + contrast stretch + shadow lift.
+  // Subtracting a scalar black level from RGB directly amplifies dark-current color bias (turning dim frames blue/purple).
+  // Instead, stretch luma cleanly and scale RGB proportionally while suppressing extreme chroma noise when signal span is tiny.
+  float y = max(luma(denoised), 0.004);
+  float yNorm = clamp((y - uBlack) / max(uSpan, 0.035), 0.0, 1.0);
+  float yLift = pow(yNorm, uGamma);
+  yLift = clamp(mix(yLift, yLift * yLift * (3.0 - 2.0 * yLift), 0.25), 0.0, 1.0);
 
-  // Subtle local contrast boost around midtones so fingers separate from dark backgrounds
-  lifted = clamp(mix(lifted, lifted * lifted * (3.0 - 2.0 * lifted), 0.25), 0.0, 1.0);
-  outColor = vec4(lifted, 1.0);
+  vec3 colorScaled = clamp(denoised * (yLift / y), 0.0, 1.0);
+  // When raw dynamic range is tiny (< ~20 levels), suppress heavy color noise so the hand stays clean & trackable
+  float chromaKeep = smoothstep(0.02, 0.12, uSpan);
+  vec3 finalRgb = mix(vec3(yLift), colorScaled, mix(0.35, 1.0, chromaKeep));
+  outColor = vec4(finalRgb, 1.0);
 }`;
 
 function compileShader(gl, type, src) {

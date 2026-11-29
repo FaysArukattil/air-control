@@ -144,9 +144,22 @@
       <div class="live-support">
         <span>Open source · On-device</span>
         <span aria-hidden="true">·</span>
-        <button type="button" class="support-link" id="copy-logs" title="Copy camera &amp; FPS diagnostic JSON">Copy Logs</button>
+        <button type="button" class="support-link" id="toggle-logs" title="Show/hide live logs from start">Logs</button>
+        <span aria-hidden="true">·</span>
+        <button type="button" class="support-link" id="copy-logs" title="Copy full start-to-end diagnostic JSON">Copy Logs</button>
         <span aria-hidden="true">·</span>
         <button type="button" class="support-link" id="support-chai">☕ Buy me a chai</button>
+      </div>
+
+      <div id="log-panel" class="glass" hidden style="width:min(100%,426px);margin:4px auto 0;padding:10px 12px;border-radius:14px;font-size:11px;color:var(--text-sec);">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+          <strong style="color:var(--text);font-size:11.5px;">Live Logs (start → now)</strong>
+          <div style="display:flex;gap:8px;">
+            <button type="button" class="support-link" id="copy-logs-panel">Copy Full JSON</button>
+            <button type="button" class="support-link" id="hide-logs">Hide</button>
+          </div>
+        </div>
+        <pre id="log-stream" style="margin:0;max-height:160px;overflow-y:auto;white-space:pre-wrap;word-break:break-word;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:10px;line-height:1.4;color:var(--text-sec);"></pre>
       </div>
     </main>
 

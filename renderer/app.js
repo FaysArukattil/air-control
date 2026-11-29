@@ -1013,6 +1013,19 @@ let detectErrors = 0, recovering = false;
 let camInfo = '';
 let debugOverlay = false;
 try { debugOverlay = localStorage.getItem('air-control-debug') === '1'; } catch { }
+const APP_T0 = performance.now();
+const timelineLogs = [];
+function pushTimeline(line) {
+  const sec = ((performance.now() - APP_T0) / 1000).toFixed(1).padStart(5, ' ');
+  timelineLogs.push(`[${sec}s] ${line}`);
+  if (timelineLogs.length > 300) timelineLogs.shift();
+  const panel = $('log-panel'), stream = $('log-stream');
+  if (panel && !panel.hidden && stream) {
+    stream.textContent = timelineLogs.join('\n');
+    stream.scrollTop = stream.scrollHeight;
+  }
+}
+
 /** Copy full camera & performance diagnostic JSON to clipboard (shared by Ctrl+Shift+C and Copy Logs button). */
 function copyDiagnostics(btnEl = null) {
   try {
@@ -1021,6 +1034,7 @@ function copyDiagnostics(btnEl = null) {
       platform: navigator.platform,
       userAgent: navigator.userAgent,
       ...(window.__air || { note: 'Tracking not started yet' }),
+      timeline: timelineLogs.slice(),
     };
     const json = JSON.stringify(diag, null, 2);
     navigator.clipboard.writeText(json).then(() => {
@@ -1034,6 +1048,15 @@ function copyDiagnostics(btnEl = null) {
   } catch { }
 }
 $('copy-logs')?.addEventListener('click', () => copyDiagnostics($('copy-logs')));
+$('copy-logs-panel')?.addEventListener('click', () => copyDiagnostics($('copy-logs-panel')));
+const toggleLogPanel = (force) => {
+  const panel = $('log-panel'), stream = $('log-stream');
+  if (!panel) return;
+  panel.hidden = force !== undefined ? !force : !panel.hidden;
+  if (!panel.hidden && stream) { stream.textContent = timelineLogs.join('\n'); stream.scrollTop = stream.scrollHeight; }
+};
+$('toggle-logs')?.addEventListener('click', () => toggleLogPanel());
+$('hide-logs')?.addEventListener('click', () => toggleLogPanel(false));
 
 window.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'd') {
@@ -1213,6 +1236,7 @@ function ensureTracker() {
           await restoreBrightnessBase();               // undo a brightness boost a previous run left in the driver
           winCam.mode = 'auto';
           startCamFpsCounter();
+          pushTimeline(`cam-init: ${winTrack.label || 'unknown'} | ${camInfo} | GL=${probeGL().renderer} | enhOk=${!!winEnhancer?.ok}`);
         } catch { /* Driver doesn't expose these controls: nothing to reset */ }
       }
       if (PERF) rPerf('camera stream started', `dt=${Math.round(performance.now() - tC0)}ms`);
@@ -1373,6 +1397,7 @@ async function tuneWinCamera(fps, now) {
     const entry = { t: Math.round(now), action, camFps, fps, ...detail };
     winCam.tuneLog.push(entry);
     if (winCam.tuneLog.length > 30) winCam.tuneLog.splice(0, winCam.tuneLog.length - 30);
+    pushTimeline(`tune: ${action} ${JSON.stringify(detail)}`);
   };
 
   if (winCam.mode === 'auto') {
@@ -1566,11 +1591,13 @@ function updateWinStats(detectDt, now) {
     lowFpsMode = false;
     applySettings();
   }
+  const expStr = winCam.mode === 'manual' ? `exp:${winCam.expTarget}` : 'auto';
+  const enhStr = winEnhancer?.active ? `enh B${Math.round(winEnhancer.blackEma * 255)}/S${Math.round(winEnhancer.spanEma * 255)}` : `lift x${winCam.scale.toFixed(2)}`;
+  pushTimeline(`${fps}fps (cam ${winCam.camFps}) | ${activeDelegate} ${avg.toFixed(0)}ms | ${expStr} | bri+${winCam.briSteps} | ${enhStr} | L${winCam.p5}/${winCam.rawLuma}/${winCam.p95}`);
+
   if (winCam.p95 >= 70 || winEnhancer?.active) winCam.darkSecs = 0;
   if (debugOverlay && activeView === 'live' && $('last')) {
-    const expStr = winCam.mode === 'manual' ? `exp:${winCam.expTarget}` : 'auto';
-    const enhStr = winEnhancer?.active ? `enh B${Math.round(winEnhancer.blackEma * 255)}/S${Math.round(winEnhancer.spanEma * 255)}` : `lift x${winCam.scale.toFixed(2)}`;
-    $('last').textContent = `${fps} fps (cam ${winCam.camFps}) · ${activeDelegate} ${avg.toFixed(0)}ms · ${expStr} · bri+${winCam.briSteps} · ${enhStr} · L${winCam.p5}/${winCam.rawLuma}/${winCam.p95}`;
+    $('last').textContent = `v1.0.22 · ${fps} fps (cam ${winCam.camFps}) · ${activeDelegate} ${avg.toFixed(0)}ms · ${expStr} · bri+${winCam.briSteps} · ${enhStr} · L${winCam.p5}/${winCam.rawLuma}/${winCam.p95}`;
   } else if (winCam.p95 < 70 && (!winEnhancer?.active || (winCam.p95 - winCam.p5) < 2) && ++winCam.darkSecs >= 4 && activeView === 'live' && $('last')) {
     $('last').textContent = 'Camera image is very dark. Turn on a light or face a window.';
   } else if (winStats.lowSecs >= 4 && activeView === 'live' && $('last')) {
