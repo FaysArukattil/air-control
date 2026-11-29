@@ -10,10 +10,10 @@ const msg = (text, err = false) => { $('msg').textContent = text; $('msg').class
 
 const bridge = window.air || { send() { }, setPinned() { }, setReelMode() { }, openExternal() { }, perf() { }, saveLog: async () => null, onInit() { } };
 const urlSearch = new URLSearchParams(location.search);
-const APP_VERSION = '1.0.46';
+const APP_VERSION = '1.0.47';
 const isMacPlatform = /mac/i.test(navigator.platform || navigator.userAgent || '');
-const WIN_QUALITY_MODE = !isMacPlatform && urlSearch.get('fast') !== '1';
-const WIN_LOW_CONF = !isMacPlatform && urlSearch.get('conf') === 'low';
+const WIN_QUALITY_MODE = !isMacPlatform && urlSearch.get('quality') === '1'; // opt-in; default=false → old pipeline runs
+const WIN_LOW_CONF = !isMacPlatform && urlSearch.get('conf') === 'low'; // low-conf mode (only relevant when ?quality=1)
 const PERF = urlSearch.has('perf');
 const PERF_LIVE = urlSearch.get('live') === '1';
 const PERF_DELEGATE = urlSearch.get('delegate');
@@ -1024,7 +1024,7 @@ bridge.onInit((d) => {
 // ---------- camera + model ----------
 const DELEGATE_KEY = isMacPlatform
   ? 'air-control-delegate-v1'
-  : WIN_QUALITY_MODE ? 'air-control-delegate-win-quality-v1' : 'air-control-delegate-win-v8';
+  : WIN_QUALITY_MODE ? 'air-control-delegate-win-quality-v1' : 'air-control-delegate-win-v9'; // v9: bust v1.0.46 quality-mode cache
 const GPU_TIMEOUT_MS = isMacPlatform ? 3500 : 6000;
 let perfVideoFrame = false, perfLandmark = false, perfMoved = false;
 let perfFrameCount = 0, perfDetectSum = 0, perfTotalSum = 0;
