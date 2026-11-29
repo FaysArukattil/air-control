@@ -197,11 +197,19 @@ async function isPageContext() {
 const { execFile } = require('node:child_process');
 const knobPending = { volume: 0, brightness: 0 };   // signed steps, ~2 % each
 let knobBusy = false, brightFrac = 0;
+const knobWarned = { volume: false, brightness: false };
 const levels = { volume: 50, brightness: 50 };       // fallback estimates when the OS gives no number
 const sh = (cmd, args) => new Promise((r) => execFile(cmd, args, { windowsHide: true }, (err, so, se) => {
   if (err) console.error('knob cmd failed:', cmd, (se || err.message).toString().slice(0, 200));
   r(err ? '' : String(so));
 }));
+// Absolute path: Electron's PATH on Windows does not always include the PowerShell folder.
+const PS_EXE = (() => {
+  if (process.platform !== 'win32') return 'powershell';
+  const p = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  try { return fs.existsSync(p) ? p : 'powershell'; } catch { return 'powershell'; }
+})();
+const PS_ARGS = ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command'];
 const parseLevel = (s) => {
   const m = /\((\d{1,3})%\)|\[(\d{1,3})%\]|^\s*(\d{1,3})\s*$/.exec(s || '');
   return m ? +(m[1] || m[2] || m[3]) : null;
@@ -213,11 +221,16 @@ async function applyKnob(target, n) {
   let out = '', native = false;
   if (target === 'volume') {
     if (P === 'win32') {            // native SendInput media keys (<1ms) => Windows shows its own volume flyout
+      let sent = false;
       if (libnut) {
-        const key = up ? 'audio_vol_up' : 'audio_vol_down';
-        for (let i = 0; i < abs; i++) libnut.keyTap(key);
-      } else {
-        await sh('powershell', ['-NoProfile', '-Command', `$w=New-Object -ComObject WScript.Shell;1..${abs}|%{$w.SendKeys([char]${up ? 175 : 174})}`]);
+        try {
+          const key = up ? 'audio_vol_up' : 'audio_vol_down';
+          for (let i = 0; i < abs; i++) libnut.keyTap(key);
+          sent = true;
+        } catch (e) { console.error('libnut media key failed, using PowerShell fallback:', e.message); }
+      }
+      if (!sent) {
+        await sh(PS_EXE, [...PS_ARGS, `$w=New-Object -ComObject WScript.Shell;1..${abs}|%{$w.SendKeys([char]${up ? 175 : 174})}`]);
       }
       native = true;
     } else if (P === 'darwin') {
@@ -225,11 +238,22 @@ async function applyKnob(target, n) {
         '-e', 'if v > 100 then set v to 100', '-e', 'if v < 0 then set v to 0', '-e', 'set volume output volume v', '-e', 'return v']);
     } else out = await sh('amixer', ['-M', 'set', 'Master', `${pct}%${up ? '+' : '-'}`]);
   } else if (P === 'win32') {
-    const ps = `$b=(Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightness).CurrentBrightness;` +
-      `$n=[Math]::Min(100,[Math]::Max(0,$b${up ? '+' : '-'}${pct}));` +
+    // Built-in laptop panels expose brightness through WMI. External monitors / desktops do not, so a failure here is
+    // reported back (failed = true) instead of pretending the level changed.
+    const delta = `${up ? '+' : '-'}${pct}`;
+    const ps = `$ErrorActionPreference='Stop';` +
+      `try{` +
+      `$b=(Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightness | Select-Object -First 1).CurrentBrightness;` +
+      `$n=[Math]::Min(100,[Math]::Max(0,[int]$b${delta}));` +
       `Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightnessMethods | Invoke-CimMethod -MethodName WmiSetBrightness -Arguments @{Timeout=1;Brightness=[byte]$n} | Out-Null;` +
-      `Write-Output ([int]$n)`;
-    out = await sh('powershell', ['-NoProfile', '-Command', ps]);
+      `Write-Output ([int]$n)` +
+      `}catch{` +
+      `$b=(Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightness | Select-Object -First 1).CurrentBrightness;` +
+      `$n=[Math]::Min(100,[Math]::Max(0,[int]$b${delta}));` +
+      `(Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightnessMethods).WmiSetBrightness(1,[byte]$n) | Out-Null;` +
+      `Write-Output ([int]$n)}`;
+    out = await sh(PS_EXE, [...PS_ARGS, ps]);
+    if (parseLevel(out) === null) return { level: levels[target], native: false, failed: true };
   } else if (P === 'darwin') {                            // brightness keys (code 144/145), ~6 % per press = 3 steps
     brightFrac += n;
     const presses = Math.trunc(brightFrac / 3); brightFrac -= presses * 3;
@@ -239,7 +263,7 @@ async function applyKnob(target, n) {
 
   const parsed = parseLevel(out);
   levels[target] = parsed ?? Math.min(100, Math.max(0, levels[target] + (up ? pct : -pct)));
-  return { level: levels[target], native };
+  return { level: levels[target], native, failed: false };
 }
 
 async function drainKnob() {
@@ -250,6 +274,16 @@ async function drainKnob() {
       const n = knobPending[t]; if (!n) continue;
       knobPending[t] = 0;
       const r = await applyKnob(t, n);
+      if (r.failed) {
+        // Tell the user once why nothing happened (typically an external monitor that has no software brightness control).
+        if (!knobWarned[t]) {
+          knobWarned[t] = true;
+          console.error(`${t} control is not supported on this display/device`);
+          if (win && !win.isDestroyed()) win.webContents.send('knob-failed', { target: t });
+          showOsd(t, r.level, 'Not supported on this display');
+        }
+        continue;
+      }
       if (!r.native) showOsd(t, r.level);
     }
   } catch (e) { console.error('knob error', e.message); }
@@ -263,10 +297,10 @@ const OSD_HTML = `<body style="margin:0;font:600 15px system-ui;color:#fff">
 <span id=i style="font-size:22px"></span>
 <div style="flex:1;height:8px;border-radius:4px;background:#ffffff33;overflow:hidden"><i id=b style="display:block;height:100%;width:0;background:#fff"></i></div>
 <span id=v style="min-width:36px;text-align:right"></span></div>
-<script>window.set=(t,l)=>{i.textContent=t==='volume'?(l==0?'🔇':'🔊'):'🔆';b.style.width=l+'%';v.textContent=l}</script></body>`;
+<script>window.set=(t,l,n)=>{i.textContent=t==='volume'?(l==0?'🔇':'🔊'):'🔆';b.style.width=n?'0':l+'%';v.style.fontSize=n?'11px':'';v.style.minWidth=n?'120px':'36px';v.textContent=n||l}</script></body>`;
 let osd = null, osdReady = null, osdTimer = null;
 
-async function showOsd(target, level) {
+async function showOsd(target, level, note = '') {
   if (!osd) {
     osd = new BrowserWindow({
       width: 280, height: 64, frame: false, transparent: true, alwaysOnTop: true, focusable: false,
@@ -286,7 +320,7 @@ async function showOsd(target, level) {
   if (!osd) return;
   const wa = eScreen.getDisplayNearestPoint(eScreen.getCursorScreenPoint()).workArea;
   osd.setPosition(Math.round(wa.x + (wa.width - 280) / 2), Math.round(wa.y + wa.height - 120));
-  await osd.webContents.executeJavaScript(`window.set(${JSON.stringify(target)},${Math.round(level)})`);
+  await osd.webContents.executeJavaScript(`window.set(${JSON.stringify(target)},${Math.round(level)},${JSON.stringify(note)})`);
   osd.setAlwaysOnTop(true, 'screen-saver', 1);
   osd.showInactive();
   osd.moveTop();
@@ -549,7 +583,7 @@ public class WinCamFix {
 "@
 [WinCamFix]::UnlockAll()
 `.trim();
-  const out = await sh('powershell', ['-NoProfile', '-STA', '-Command', ps]);
+  const out = await sh(PS_EXE, ['-NoLogo', '-NoProfile', '-NonInteractive', '-STA', '-ExecutionPolicy', 'Bypass', '-Command', ps]);
   return { ok: true, detail: (out || '').trim() };
 });
 ipcMain.on('pin', (_e, v) => win && win.setAlwaysOnTop(!!v, process.platform === 'darwin' ? 'floating' : 'normal'));

@@ -1,4 +1,4 @@
-import { GestureEngine, DEFAULTS } from './gestures.mjs';
+import { GestureEngine, DEFAULTS, WIN_TUNING } from './gestures.mjs';
 import { GESTURES, GESTURE_BY_ID, startHandAnimationLoop, preloadClip, scheduleIdlePreload, wakeHandAnimations } from './handAnim.js';
 import { WinLowLightEnhancer } from './winEnhance.js';
 
@@ -977,6 +977,14 @@ $('prac-next').onclick = () => {
 $('gestures-back').onclick = () => setView('live');
 
 // ---------- engine wiring ----------
+// main.js reports when the OS refuses a volume / brightness change (e.g. external monitors have no software brightness).
+bridge.onKnobFailed?.((d) => {
+  const what = d && d.target === 'volume' ? 'Volume' : 'Brightness';
+  const el = $('last');
+  if (el) el.textContent = `${what} gesture detected, but this PC/display does not allow changing it from software.`;
+  pushTimeline(`knob-failed: ${d && d.target}`);
+});
+
 function makeEngine() {
   engine = new GestureEngine((ev) => {
     if (PERF && ev.type === 'move' && !perfMoved) { perfMoved = true; rPerf('first cursor move'); }
@@ -987,7 +995,7 @@ function makeEngine() {
       if (ev.type === 'knob' && ((ev.target === 'volume' && !SETTINGS.soundGesture) || (ev.target === 'brightness' && !SETTINGS.brightnessGesture))) return;
       bridge.send(ev);
     }
-  }, screenSize);
+  }, screenSize, isMacPlatform ? {} : WIN_TUNING);   // webcams on Windows are noisier: thumb gestures use the tolerant profile
   applySettings();
   if (activeView === 'practice') engine.configure({ volumeEnabled: true, brightnessEnabled: true });
 }
@@ -1204,10 +1212,24 @@ function ensureTracker() {
       const tC0 = PERF ? performance.now() : 0;
       let stream;
       if (isMacPlatform) {
-        stream = await navigator.mediaDevices.getUserMedia({
-          video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 60 } },
-          audio: false,
-        });
+        // Same 4:3 framing as before, but captured at 960x720 instead of 640x480 so the live preview is sharp on Retina
+        // screens (the card is shown ~850 device-px wide). Hand tracking is unaffected: MediaPipe rescales internally.
+        const macConstraints = [
+          { width: { ideal: 960 }, height: { ideal: 720 }, frameRate: { ideal: 60 } },
+          { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 60 } },   // previous behaviour
+          true,
+        ];
+        let lastMacErr;
+        for (const v of macConstraints) {
+          try { stream = await navigator.mediaDevices.getUserMedia({ video: v, audio: false }); break; }
+          catch (e) { lastMacErr = e; }
+        }
+        if (!stream) throw lastMacErr;
+        try {
+          const st = stream.getVideoTracks()[0].getSettings?.() || {};
+          camInfo = `${st.width || 0}x${st.height || 0}@${Math.round(st.frameRate || 0)}`;
+          pushTimeline(`cam-init (mac): ${stream.getVideoTracks()[0].label || 'unknown'} | ${camInfo}`);
+        } catch { }
       } else {
         const winConstraints = [
           { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 60, min: 20 } },
@@ -1296,7 +1318,7 @@ async function start() {
 
 const MODE_LABEL = { 'no hand': 'No hand', point: 'Moving', pinch: 'Aiming', hold: 'Left Down', drag: 'Dragging', rhold: 'Right Click', scroll: 'Scrolling', reel: 'Reels', reelDone: 'Reel Done', clutch: 'Paused (Fist)', knob: 'Knob', volume: 'Volume', brightness: 'Brightness' };
 const MODE_COLOR = { pinch: '#ffd60a', hold: '#ff453a', drag: '#ff453a', rhold: '#0a84ff', scroll: '#0a84ff', knob: '#0a84ff', volume: '#0a84ff', brightness: '#ffd60a', reel: '#0a84ff', reelDone: '#30d158', clutch: '#9ca3af', point: '#30d158', 'no hand': '#6b7280' };
-let lastVideoTime = -1;
+let lastVideoTime = -1, lastThumbLog = 0;
 
 let firstResultReady = false;
 let realFrameSeq = 0;
@@ -1640,7 +1662,17 @@ async function tuneWinCamera(fps, now) {
 }
 
 function getDetectInput() {
-  if (isMacPlatform) return video;
+  if (isMacPlatform) {
+    // GPU delegate: hand the video element straight to MediaPipe (zero copy). The CPU fallback would have to read back
+    // every pixel of the now larger frame, so shrink it first.
+    if (activeDelegate === 'CPU' && video.videoWidth > 640) {
+      const w = 480, h = Math.max(1, Math.round(w * (video.videoHeight / video.videoWidth)));
+      if (detectCanvas.width !== w || detectCanvas.height !== h) { detectCanvas.width = w; detectCanvas.height = h; }
+      detectCtx.drawImage(video, 0, 0, w, h);
+      return detectCtx.getImageData(0, 0, w, h);
+    }
+    return video;
+  }
   const vw = video.videoWidth, vh = video.videoHeight;
   if (!vw || !vh) return video;
 
@@ -1750,7 +1782,7 @@ function updateWinStats(detectDt, now) {
 
   if (winCam.p95 >= 70 || winEnhancer?.active) winCam.darkSecs = 0;
   if (debugOverlay && activeView === 'live' && $('last')) {
-    $('last').textContent = `v1.0.43 · ${fps} fps (cam ${winCam.camFps}) · ${activeDelegate} ${avg.toFixed(0)}ms · ${expStr} · bri+${winCam.briSteps} · ${enhStr} · L${winCam.p5}/${winCam.rawLuma}/${winCam.p95}`;
+    $('last').textContent = `v1.0.44 · ${fps} fps (cam ${winCam.camFps}) · ${activeDelegate} ${avg.toFixed(0)}ms · ${expStr} · bri+${winCam.briSteps} · ${enhStr} · L${winCam.p5}/${winCam.rawLuma}/${winCam.p95}`;
   } else if (winCam.p95 < 70 && (!winEnhancer?.active || (winCam.p95 - winCam.p5) < 2) && ++winCam.darkSecs >= 4 && activeView === 'live' && $('last')) {
     $('last').textContent = 'Camera image is very dark. Turn on a light or face a window.';
   } else if (winStats.lowSecs >= 4 && activeView === 'live' && $('last')) {
@@ -1813,6 +1845,11 @@ function processFrame() {
     const info = engine.update(lm, now, aspect);
     const rv = frameEvents.find((e) => e.type === 'reel');
     if (rv) { lastReelText = (rv.dir === 'next' ? 'Next' : 'Prev') + ' · ' + new Date().toLocaleTimeString(); $('last').textContent = 'Reel: ' + lastReelText; }
+    if (info.thumbDbg && (info.thumbDbg.fist || info.thumbDbg.shaka) && now - lastThumbLog > 500) {
+      lastThumbLog = now;
+      const td = info.thumbDbg;
+      pushTimeline(`thumb: mode=${info.mode} ext=${td.ext} straight=${td.straight} tilt=${td.tilt} len=${td.len} fist=${+td.fist} shaka=${+td.shaka} armed=${+td.armed} volOk=${+td.volOk} briOk=${+td.briOk}`);
+    }
     const kt = frameEvents.find((e) => e.type === 'knobTarget');
     if (kt) $('last').textContent = 'Active: ' + kt.target;
     draw(lm, info);
@@ -1861,11 +1898,17 @@ const HAND_BONES = [
 function drawLandmarksOn(targetCanvas, targetCtx, lm, color, info, drawVideoBg = false) {
   const vw = video.videoWidth, vh = video.videoHeight;
   if (!vw || !vh) return;
-  if (targetCanvas.width !== vw || targetCanvas.height !== vh) { targetCanvas.width = vw; targetCanvas.height = vh; }
-  targetCtx.clearRect(0, 0, vw, vh);
+  // The overlay is drawn at the camera's resolution (capped), and every stroke / dot is scaled relative to a 640 px wide
+  // picture, so the skeleton looks identical whether the camera runs at 640x480, 960x720 or 1280x720.
+  const cap = drawVideoBg ? 640 : 1280;
+  const sc = Math.min(1, cap / vw);
+  const cw = Math.round(vw * sc), ch = Math.round(vh * sc);
+  const k = cw / 640;
+  if (targetCanvas.width !== cw || targetCanvas.height !== ch) { targetCanvas.width = cw; targetCanvas.height = ch; }
+  targetCtx.clearRect(0, 0, cw, ch);
   if (drawVideoBg) {
     const src = (!isMacPlatform && winEnhancer?.active) ? winEnhancer.canvas : video;
-    targetCtx.drawImage(src, 0, 0, vw, vh);
+    targetCtx.drawImage(src, 0, 0, cw, ch);
   }
   if (!lm) return;
 
@@ -1876,37 +1919,39 @@ function drawLandmarksOn(targetCanvas, targetCtx, lm, color, info, drawVideoBg =
     const c = conns[i];
     const a = lm[c.start ?? c[0]], b = lm[c.end ?? c[1]];
     if (!a || !b) continue;
-    targetCtx.moveTo(a.x * vw, a.y * vh);
-    targetCtx.lineTo(b.x * vw, b.y * vh);
+    targetCtx.moveTo(a.x * cw, a.y * ch);
+    targetCtx.lineTo(b.x * cw, b.y * ch);
   }
   targetCtx.strokeStyle = 'rgba(255,255,255,0.45)';
-  targetCtx.lineWidth = 1.8;
+  targetCtx.lineWidth = 1.8 * k;
   targetCtx.stroke();
 
   // Batched joint dots (1 fill instead of 21)
+  const jr = 2 * k;
   targetCtx.beginPath();
   for (let i = 0; i < lm.length; i++) {
-    const px = lm[i].x * vw, py = lm[i].y * vh;
-    targetCtx.moveTo(px + 2, py);
-    targetCtx.arc(px, py, 2, 0, 7);
+    const px = lm[i].x * cw, py = lm[i].y * ch;
+    targetCtx.moveTo(px + jr, py);
+    targetCtx.arc(px, py, jr, 0, 7);
   }
   targetCtx.fillStyle = color;
   targetCtx.fill();
 
   const anchor = info.anchorPt || lm[12];
   targetCtx.beginPath();
-  targetCtx.arc(anchor.x * vw, anchor.y * vh, 8, 0, 7);
+  targetCtx.arc(anchor.x * cw, anchor.y * ch, 8 * k, 0, 7);
   targetCtx.strokeStyle = color;
-  targetCtx.lineWidth = 2.5;
+  targetCtx.lineWidth = 2.5 * k;
   targetCtx.stroke();
 
   targetCtx.fillStyle = ACTIVE_TIP_MODES.has(info.mode) ? color : 'rgba(255,255,255,0.72)';
+  const tr = 4.5 * k;
   targetCtx.beginPath();
   for (let i = 0; i < FINGER_TIPS.length; i++) {
     const p = lm[FINGER_TIPS[i]];
-    const px = p.x * vw, py = p.y * vh;
-    targetCtx.moveTo(px + 4.5, py);
-    targetCtx.arc(px, py, 4.5, 0, 7);
+    const px = p.x * cw, py = p.y * ch;
+    targetCtx.moveTo(px + tr, py);
+    targetCtx.arc(px, py, tr, 0, 7);
   }
   targetCtx.fill();
 }

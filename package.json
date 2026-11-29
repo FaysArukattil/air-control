@@ -1,6 +1,6 @@
 {
   "name": "air-control",
-  "version": "1.0.43",
+  "version": "1.0.44",
   "license": "MIT",
   "description": "Control your computer with hand gestures using only a webcam",
   "author": "FaysArukattil",
@@ -13,7 +13,7 @@
   "scripts": {
     "postinstall": "node scripts/fetch-model.mjs",
     "start": "electron .",
-    "test": "node test/gestures.test.mjs",
+    "test": "node test/gestures.test.mjs && node test/gestures.test.mjs --win",
     "replay": "node scripts/replay.mjs",
     "model": "node scripts/fetch-model.mjs",
     "dist": "electron-builder",

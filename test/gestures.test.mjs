@@ -1,6 +1,10 @@
 // Run: node test/gestures.test.mjs
 // Tests: palm tracking, fist clutch, thumb+index click/drag, thumb+pinky right click, middle/ring pinch ignored.
-import { GestureEngine } from '../renderer/gestures.mjs';
+import { GestureEngine, WIN_TUNING } from '../renderer/gestures.mjs';
+
+// `node test/gestures.test.mjs --win` runs every test with the noise-tolerant webcam profile used on Windows.
+const WIN = process.argv.includes('--win');
+console.log(`# profile: ${WIN ? 'windows (WIN_TUNING)' : 'default (macOS)'}`);
 
 // pinch (thumb <-> INDEX tip): false (open), 'near' (~0.5 palm lengths), true (touching, ~0.11)
 // pinch: 'middle' puts the thumb on the MIDDLE tip instead (must NOT press)
@@ -48,7 +52,7 @@ const ok = (cond, msg) => { console.log(`${cond ? 'PASS' : 'FAIL'}  ${msg}`); if
 
 function run() {
   const events = [];
-  const eng = new GestureEngine(e => events.push(e), SCREEN);
+  const eng = new GestureEngine(e => events.push(e), SCREEN, WIN ? WIN_TUNING : {});
   let t = 1000;
   let lastInfo = null;
   const step = (lm) => { lastInfo = eng.update(lm, t, 1); t += FRAME; return lastInfo; };

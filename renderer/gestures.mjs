@@ -16,7 +16,7 @@
 // Depth (z) counts, but less than x/y because MediaPipe's z is noisy. It is what makes pinches and curls
 // readable when the hand is turned or pointing toward the camera (the 2D picture alone then lies).
 const Z_WEIGHT = 0.6;
-const dist = (a, b, asp) => Math.hypot((a.x - b.x) * asp, a.y - b.y, ((a.z || 0) - (b.z || 0)) * asp * Z_WEIGHT);
+const dist = (a, b, asp, zw = Z_WEIGHT) => Math.hypot((a.x - b.x) * asp, a.y - b.y, ((a.z || 0) - (b.z || 0)) * asp * zw);
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
 export const DEFAULTS = {
@@ -94,6 +94,30 @@ export const DEFAULTS = {
   thumbHoldMs: 120,        // brightness (shaka): hold this long before it starts changing
   thumbDropMs: 260,        // pose may flicker this long
   thumbRate: 8,            // steps per second while held (1 step ~ 2 %)
+  // Noise handling for the thumb gestures (volume / brightness). The defaults below keep the original, crisp-camera
+  // behaviour (MacBook). WIN_TUNING (bottom of this block) switches on the noise-tolerant variant for typical webcams.
+  thumbZWeight: Z_WEIGHT,  // depth weight used ONLY for thumb measurements (MediaPipe's z is the noisiest axis)
+  thumbSmoothMs: 0,        // time constant of the low-pass applied to the thumb measurements (0 = off)
+  thumbConfirmGraceMs: 0,  // a break shorter than this does not cancel a thumb pose that is still in its hold-to-confirm window
+};
+
+// Noise-tolerant profile for ordinary webcams (Windows laptops, USB cameras): per-frame landmark jitter there is several
+// times larger than on a MacBook camera, which made the strict thumbs-up/down + shaka checks flicker and never confirm.
+// Instead of loosening the pose shape a lot, this averages the thumb measurements over ~70 ms, trusts depth less,
+// forgives a single dropped frame while the pose is being confirmed, and relaxes the thresholds a little.
+export const WIN_TUNING = {
+  thumbZWeight: 0.2,
+  thumbSmoothMs: 70,
+  thumbConfirmGraceMs: 130,
+  thumbFistExtend: 0.47,
+  thumbFistExtendStay: 0.38,
+  thumbStraight: 0.84,
+  thumbStraightStay: 0.72,
+  thumbFistLen: 0.30,
+  thumbFistHoldMs: 380,
+  thumbHoldMs: 100,
+  thumbDropMs: 320,
+  volFistMs: 200,
 };
 
 // Palm-centre anchor: none of these points move when fingers curl, hide, or pinch.
@@ -174,6 +198,8 @@ export class GestureEngine {
     this.volArmed = false; this.volTuckSince = 0; this.volFistLast = 0;
     this.tpKey = false; this.tpTarget = null; this.tpDir = 0;
     this.tpSince = 0; this.tpHold = 0; this.tpLast = 0; this.tpT = 0; this.tpAcc = 0;
+    this.thumbF = null;              // smoothed thumb measurements (see thumbSmoothMs)
+    this.thumbDbg = null;
     this.candKind = null;
     this.pinchFrames = 0;
     this.openFrames = 0;
@@ -309,10 +335,22 @@ export class GestureEngine {
       // Thumb "out" is judged on shape, not on exact screen angle: it must be away from the index knuckle and
       // reasonably straight (works however the hand is turned or tilted toward the camera). Direction is then
       // simply whether it points above or below horizontal on screen.
-      const thumbExt = d(4, 5) / hs;
-      const boneSum = d(2, 3) + d(3, 4);
-      const thumbStraight = boneSum > 1e-6 ? d(2, 4) / boneSum : 0;
-      const tvx = (lm[4].x - lm[2].x) * aspect, tvy = lm[2].y - lm[4].y;      // tvy > 0: thumb points up on screen
+      const dz = (i, j) => dist(lm[i], lm[j], aspect, o.thumbZWeight);
+      const rawExt = dz(4, 5) / hs;
+      const boneSum = dz(2, 3) + dz(3, 4);
+      const rawStraight = boneSum > 1e-6 ? Math.min(1, dz(2, 4) / boneSum) : 0;
+      const rawTvx = (lm[4].x - lm[2].x) * aspect, rawTvy = lm[2].y - lm[4].y;   // tvy > 0: thumb points up on screen
+      // Optional low-pass over the thumb measurements: averages out per-frame landmark jitter on noisy webcams.
+      let thumbExt = rawExt, thumbStraight = rawStraight, tvx = rawTvx, tvy = rawTvy;
+      if (o.thumbSmoothMs > 0) {
+        const f = this.thumbF;
+        const a = f ? 1 - Math.exp(-Math.max(t - f.t, 1) / o.thumbSmoothMs) : 1;
+        this.thumbF = {
+          t, ext: f ? f.ext + a * (rawExt - f.ext) : rawExt, st: f ? f.st + a * (rawStraight - f.st) : rawStraight,
+          vx: f ? f.vx + a * (rawTvx - f.vx) : rawTvx, vy: f ? f.vy + a * (rawTvy - f.vy) : rawTvy,
+        };
+        thumbExt = this.thumbF.ext; thumbStraight = this.thumbF.st; tvx = this.thumbF.vx; tvy = this.thumbF.vy;
+      }
       const tlen = Math.hypot(tvx, tvy);
       const tilt = tlen > 1e-6 ? tvy / tlen : 0;
       const fistShape = ratios.every((r) => r < (tStay && this.tpTarget === 'volume' ? o.fistExit : o.fistEnter));
@@ -320,18 +358,24 @@ export class GestureEngine {
       const shakaShape = ri < sCurl && rm < sCurl && rr < sCurl && rp > sExt && rp > rr + 0.3;
       const tlenR = tlen / hs, atilt = Math.abs(tilt);
       const keepVol = tStay && this.tpTarget === 'volume', keepBri = tStay && this.tpTarget === 'brightness';
+      // Starting a pose must also pass on the CURRENT frame's direction (not only the smoothed one): smoothing lags a few
+      // frames, and without this a thumb sliding out of the tucked fist could start a pose it never really made.
+      const rawTilt = Math.hypot(rawTvx, rawTvy) > 1e-6 ? rawTvy / Math.hypot(rawTvx, rawTvy) : 0;
+      const rawOk = (thr) => o.thumbSmoothMs <= 0 || Math.abs(rawTilt) > thr;
       // brightness (shaka): the original, fairly forgiving thumb test
       const thumbOutShaka = briOn && thumbExt > (keepBri ? o.thumbExtendStay : o.thumbExtend) &&
         thumbStraight > (keepBri ? o.thumbStraightStay : o.thumbStraight) &&
-        tlenR > 0.22 && atilt > (keepBri ? o.thumbTiltStay : o.thumbTilt);
+        tlenR > 0.22 && atilt > (keepBri ? o.thumbTiltStay : o.thumbTilt) &&
+        (keepBri || rawOk(o.thumbTilt));
       // volume (fist): ALWAYS strict (not only while paused) so a closing/resting hand with a half-extended or
       // sideways thumb can't trip it. Needs a long, straight, near-vertical thumb.
+      const volTiltThr = tilt < 0
+        ? (keepVol ? o.thumbFistDownTiltStay : o.thumbFistDownTilt)
+        : (keepVol ? o.thumbFistTiltStay : o.thumbFistTilt);
       const thumbOutVolume = volOn && thumbExt > (keepVol ? o.thumbFistExtendStay : o.thumbFistExtend) &&
         thumbStraight > (keepVol ? o.thumbStraightStay : o.thumbFistStraight) &&
         tlenR > (keepVol ? o.thumbFistLen * 0.75 : o.thumbFistLen) &&
-        atilt > (tilt < 0
-          ? (keepVol ? o.thumbFistDownTiltStay : o.thumbFistDownTilt)
-          : (keepVol ? o.thumbFistTiltStay : o.thumbFistTilt));
+        atilt > volTiltThr && (keepVol || (rawOk(volTiltThr) && (rawTilt < 0) === (tilt < 0)));
       // Volume needs a formed fist first (held ~0.25 s), so a hand passing through poses can't trip it.
       if (volOn) {
         const fistLoose = ratios.every((r) => r < o.fistExit);
@@ -346,6 +390,10 @@ export class GestureEngine {
       } else {
         this.volArmed = false; this.volTuckSince = 0;
       }
+      this.thumbDbg = {
+        ext: +thumbExt.toFixed(2), straight: +thumbStraight.toFixed(2), tilt: +tilt.toFixed(2), len: +tlenR.toFixed(2),
+        fist: fistShape, shaka: shakaShape, armed: this.volArmed, volOk: thumbOutVolume, briOk: thumbOutShaka,
+      };
       const rawT = this.pinched ? null
         : (briOn && shakaShape && thumbOutShaka) ? 'brightness'
           : (volOn && !shakaShape && fistShape && this.volArmed && thumbOutVolume) ? 'volume' : null;
@@ -367,7 +415,7 @@ export class GestureEngine {
         const armed = t - this.tpSince >= this.tpHold;
         // Not yet started changing (still in the hold-to-confirm window): ANY break cancels it, so random
         // flickers can't add up to an activation. Once active, tolerate short flicker.
-        if (!armed || t - this.tpLast > o.thumbDropMs) {
+        if (armed ? t - this.tpLast > o.thumbDropMs : t - this.tpLast > o.thumbConfirmGraceMs) {
           this.tpKey = false; this.tpTarget = null; this.tpDir = 0; this.tpAcc = 0;
           if (armed) this.freezeUntil = t + o.freezeMs;
         }
@@ -480,7 +528,7 @@ export class GestureEngine {
               : this.kind === 'right' ? 'rhold'
                 : frozen ? 'pinch' : 'point';
     return this._info(mode, {
-      present: true, pinchD: dI, anchor: 'palm', anchorPt, knob: { target: this.tpTarget, dir: this.tpDir },
+      present: true, pinchD: dI, anchor: 'palm', anchorPt, knob: { target: this.tpTarget, dir: this.tpDir }, thumbDbg: this.thumbDbg,
       reel: { pose: reelPose, kind: this.reelKind, state: this.reelFired ? 'done' : 'holding', progress: +reelProgress.toFixed(2) }
     });
   }
