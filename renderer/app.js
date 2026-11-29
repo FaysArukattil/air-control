@@ -1317,7 +1317,7 @@ const winCam = {
   lut: null, mode: 'auto', expTarget: null, lowAutoSecs: 0,
   tunedAt: 0, settledAt: 0, tunerBusy: false, tunedFinal: false,
   tried720: false, switched720: false, lumaSeq: 0,
-  camFps: 0, trial720: '', triedUvcUnlock: false, uvcUnlockWorked: false, tried320: false, trial320: '', manualAt: 0, baseCamFps: 0, verified: false, giveUp: false, briSteps: 0, gainEma: null, darkSecs: 0, expStepped: false, flatSecs: 0,
+  camFps: 0, trial720: '', triedUvcUnlock: false, uvcUnlockWorked: false, lowLightFallback: false, darkRawSecs: 0, tried320: false, trial320: '', manualAt: 0, baseCamFps: 0, verified: false, giveUp: false, briSteps: 0, gainEma: null, darkSecs: 0, expStepped: false, flatSecs: 0,
   // Stage-1 diagnostic: each decision tuneWinCamera() makes is appended here (capped at 30 entries).
   tuneLog: [],
 };
@@ -1461,6 +1461,32 @@ async function tuneWinCamera(fps, now) {
       await busy(async () => {
         try { await winTrack.applyConstraints({ width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30, min: 15, max: 30 } }); } catch { }
         camSizeInfo();
+      });
+      return;
+    }
+    // If 30fps shutter starves the sensor in a very dark room (rawLuma < 22), hand recognition fails.
+    // Re-enable UVC AutoExposurePriority=1 so the camera lengthens exposure to see the hand clearly.
+    if (!winCam.lowLightFallback && winCam.rawLuma > 0 && winCam.rawLuma < 22 && bridge.winUnlockCamFps) {
+      if (++winCam.darkRawSecs >= 3) {
+        winCam.darkRawSecs = 0;
+        winCam.lowLightFallback = true;
+        winCam.giveUp = true; // don't override with manual shutter when camFps drops for longer exposure
+        await busy(async () => {
+          const res = await bridge.winUnlockCamFps({ priority: 1 });
+          tlog('uvc-lowlight-prio1', { rawLuma: winCam.rawLuma, ...(res || {}) });
+        });
+        return;
+      }
+    } else {
+      winCam.darkRawSecs = 0;
+    }
+    // If lighting recovers while in low-light priority=1 mode, restore 30fps priority=0
+    if (winCam.lowLightFallback && winCam.rawLuma > 105 && bridge.winUnlockCamFps) {
+      winCam.lowLightFallback = false;
+      winCam.giveUp = false;
+      await busy(async () => {
+        const res = await bridge.winUnlockCamFps({ priority: 0 });
+        tlog('uvc-restore-30fps-prio0', { rawLuma: winCam.rawLuma, ...(res || {}) });
       });
       return;
     }
@@ -1735,7 +1761,7 @@ function updateWinStats(detectDt, now) {
 
   if (winCam.p95 >= 70 || winEnhancer?.active) winCam.darkSecs = 0;
   if (debugOverlay && activeView === 'live' && $('last')) {
-    $('last').textContent = `v1.0.35 · ${fps} fps (cam ${winCam.camFps}) · ${activeDelegate} ${avg.toFixed(0)}ms · ${expStr} · bri+${winCam.briSteps} · ${enhStr} · L${winCam.p5}/${winCam.rawLuma}/${winCam.p95}`;
+    $('last').textContent = `v1.0.36 · ${fps} fps (cam ${winCam.camFps}) · ${activeDelegate} ${avg.toFixed(0)}ms · ${expStr} · bri+${winCam.briSteps} · ${enhStr} · L${winCam.p5}/${winCam.rawLuma}/${winCam.p95}`;
   } else if (winCam.p95 < 70 && (!winEnhancer?.active || (winCam.p95 - winCam.p5) < 2) && ++winCam.darkSecs >= 4 && activeView === 'live' && $('last')) {
     $('last').textContent = 'Camera image is very dark. Turn on a light or face a window.';
   } else if (winStats.lowSecs >= 4 && activeView === 'live' && $('last')) {

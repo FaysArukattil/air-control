@@ -34,8 +34,8 @@ void main() {
   }
   vec3 prev = texture(uPrev, vUv).rgb;
   float diff = length(curr - prev);
-  // Lightly denoise static pixels (0.65); update any finger/hand motion immediately at 1.0 (zero ghosting)
-  float alpha = mix(0.65, 1.0, smoothstep(0.004, 0.018, diff));
+  // Moderate temporal denoise on static pixels (0.50); fast update on any hand motion (1.0)
+  float alpha = mix(0.50, 1.0, smoothstep(0.008, 0.03, diff));
   outColor = vec4(mix(prev, curr, alpha), 1.0);
 }`;
 
@@ -53,26 +53,25 @@ float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
 
 void main() {
   vec3 c = texture(uAccum, vUv).rgb;
+  float lc = luma(c);
 
-  // Multi-radius local average for fast GPU local contrast (Retinex/CLAHE-like) so finger gaps & edges pop
-  vec2 r1 = uTexel * 3.0;
-  vec2 r2 = uTexel * 8.0;
-  vec3 localAvg = (
-    texture(uAccum, vUv + vec2( r1.x,  0.0)).rgb +
-    texture(uAccum, vUv + vec2(-r1.x,  0.0)).rgb +
-    texture(uAccum, vUv + vec2( 0.0,  r1.y)).rgb +
-    texture(uAccum, vUv + vec2( 0.0, -r1.y)).rgb +
-    texture(uAccum, vUv + vec2( r2.x,  r2.y)).rgb +
-    texture(uAccum, vUv + vec2(-r2.x,  r2.y)).rgb +
-    texture(uAccum, vUv + vec2( r2.x, -r2.y)).rgb +
-    texture(uAccum, vUv + vec2(-r2.x, -r2.y)).rgb
-  ) * 0.125;
+  // 3x3 (9-tap) edge-preserving bilateral denoise: smooths 8-bit shot noise on moving hands without blurring finger edges
+  vec3 sum = c;
+  float wSum = 1.0;
+  for (int dy = -1; dy <= 1; dy++) {
+    for (int dx = -1; dx <= 1; dx++) {
+      if (dx == 0 && dy == 0) continue;
+      vec3 n = texture(uAccum, vUv + vec2(float(dx), float(dy)) * uTexel).rgb;
+      float w = exp(-abs(luma(n) - lc) * 18.0);
+      sum += n * w;
+      wSum += w;
+    }
+  }
+  vec3 denoised = sum / wSum;
 
-  // Proportional RGB gain + local contrast boost + soft Reinhard shoulder + gamma
-  vec3 lifted = max(c - vec3(uBlack), 0.0) * uSpan;
-  vec3 detail = (c - localAvg) * uSpan * 0.85;
-  vec3 enhanced = max(lifted + detail, 0.0);
-  vec3 soft = enhanced / (1.0 + enhanced * 0.40);
+  // Proportional RGB gain + soft Reinhard shoulder + gamma (no local-detail noise boost)
+  vec3 lifted = max(denoised - vec3(uBlack), 0.0) * uSpan;
+  vec3 soft = lifted / (1.0 + lifted * 0.40);
   vec3 finalRgb = pow(clamp(soft, 0.0, 1.0), vec3(uGamma));
   outColor = vec4(finalRgb, 1.0);
 }`;
@@ -246,7 +245,7 @@ export class WinLowLightEnhancer {
     // Smooth black-level pedestal (only if camera has a grey pedestal >= 15) & proportional RGB gain (uSpan holds gain).
     const blackTarget = Math.max(0, p5 - 4) / 255;
     const meanNorm = Math.max(rawLuma / 255 - blackTarget, 0.025);
-    const gainTarget = Math.min(9.0, Math.max(1.0, 0.46 / meanNorm));
+    const gainTarget = Math.min(7.5, Math.max(1.0, 0.42 / meanNorm));
     if (this.firstFrame) {
       this.blackEma = blackTarget;
       this.spanEma = gainTarget;
@@ -254,7 +253,7 @@ export class WinLowLightEnhancer {
       this.blackEma = this.blackEma * 0.85 + blackTarget * 0.15;
       this.spanEma = this.spanEma * 0.85 + gainTarget * 0.15;
     }
-    const gamma = rawLuma < 35 ? 0.72 : rawLuma < 85 ? 0.80 : 0.90;
+    const gamma = rawLuma < 35 ? 0.68 : rawLuma < 85 ? 0.78 : 0.90;
 
     gl.bindVertexArray(this.vao);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);

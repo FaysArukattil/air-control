@@ -466,8 +466,9 @@ ipcMain.handle('copy-text', (_e, text) => {
 // in dim rooms while keeping auto-gain ON. Setting property 19 (AutoExposurePriority) = 0 via DirectShow
 // IAMCameraControl keeps Auto Exposure + Auto Analog Gain active while locking FPS near 30, matching
 // the native Windows Camera app without crushing shadows like manual shutter does.
-ipcMain.handle('win-unlock-cam-fps', async () => {
+ipcMain.handle('win-unlock-cam-fps', async (_e, opts) => {
   if (process.platform !== 'win32') return { skipped: true };
+  const prio = opts?.priority === 1 ? 1 : 0;
   const ps = `
 Add-Type -TypeDefinition @"
 using System;
@@ -510,9 +511,9 @@ public class WinCamFix {
           int curVal = -1, curFlags = 0;
           int hrGet = cam.Get(19, out curVal, out curFlags);
           int hrExp = cam.Set(4, 0, 1);   // Exposure = Auto (1)
-          int hrSet = cam.Set(19, 0, 2);  // AutoExposurePriority = 0, Manual flag (2)
-          if (hrSet != 0) hrSet = cam.Set(19, 0, 1);
-          results.Add("cam" + idx + ":get=" + hrGet + "(" + curVal + "),exp=" + hrExp + ",set=" + hrSet);
+          int hrSet = cam.Set(19, ${prio}, 2);  // AutoExposurePriority = ${prio}, Manual flag (2)
+          if (hrSet != 0) hrSet = cam.Set(19, ${prio}, 1);
+          results.Add("cam" + idx + ":prio=${prio},get=" + hrGet + "(" + curVal + "),exp=" + hrExp + ",set=" + hrSet);
         } else {
           results.Add("cam" + idx + ":no-camctrl");
         }
