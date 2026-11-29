@@ -1136,8 +1136,15 @@ function ensureTracker() {
               await winTrack.applyConstraints({ advanced: [{ brightness: snapCap(winCaps.brightness, (bMin + bMax) / 2) }] });
             }
           }
-          if (winCaps.exposureMode?.includes('continuous')) {
-            await winTrack.applyConstraints({ advanced: [{ exposureMode: 'continuous' }] });
+          // Disable Auto Exposure Priority (AEP) immediately by switching to manual.
+          // AEP drops fps to 7.5–15fps in dim rooms; manual locks fps at 30fps
+          // while keeping whatever exposure value auto settled on (no explicit exposureTime set).
+          if (winCaps.exposureMode?.includes('manual')) {
+            await tryWinConstraint({ exposureMode: 'manual' });
+            winCam.mode = 'manual';
+            winCam.expTarget = winTrack.getSettings?.().exposureTime ?? null;
+          } else if (winCaps.exposureMode?.includes('continuous')) {
+            await tryWinConstraint({ exposureMode: 'continuous' });
           }
         } catch { /* Driver doesn't expose exposureMode — skip silently */ }
       }
@@ -1211,43 +1218,36 @@ async function tryWinConstraint(obj) {
 }
 
 function updateWinLift(mean, p5, p95) {
-  const needLift = p95 < 145 || mean < 75;
-  const targetBlack = needLift ? Math.min(p5, 22) : 0;
-  const targetScale = needLift ? Math.min(4.8, Math.max(1.0, 185 / Math.max(p95 - targetBlack, 28))) : 1.0;
-
-  if (!needLift || targetScale <= 1.08) {
-    winCam.scale = 1.0;
-    winCam.black = 0;
-  } else {
-    winCam.scale = winCam.scale * 0.65 + targetScale * 0.35;
-    winCam.black = winCam.black * 0.65 + targetBlack * 0.35;
+  // Use plain CSS brightness() on the video element — cannot cause grey wash.
+  // CSS brightness(N) multiplies all channels by N and clamps at 255; highlights
+  // go white, not grey. The LUT mirrors the same multiplier for MediaPipe detection.
+  let newFilter = '', newScale = 1.0;
+  if (mean < 55) {
+    newFilter = 'brightness(3.5) contrast(1.35)';
+    newScale = 3.5;
+  } else if (mean < 90) {
+    newFilter = 'brightness(2.5) contrast(1.2)';
+    newScale = 2.5;
+  } else if (mean < 135) {
+    newFilter = 'brightness(1.6) contrast(1.1)';
+    newScale = 1.6;
   }
 
-  const shouldEnable = winCam.scale > 1.12;
-  if (shouldEnable !== winCam.liftActive || (shouldEnable && (Math.abs(winCam.scale - winCam.appliedScale) >= 0.14 || Math.abs(winCam.black - winCam.appliedBlack) >= 2))) {
+  if (video.style.filter !== newFilter) video.style.filter = newFilter;
+
+  const shouldEnable = newScale > 1.05;
+  if (shouldEnable !== winCam.liftActive || Math.abs(winCam.scale - newScale) > 0.25) {
     winCam.liftActive = shouldEnable;
-    winCam.appliedScale = winCam.scale;
-    winCam.appliedBlack = winCam.black;
+    winCam.scale = newScale;
+    winCam.appliedScale = newScale;
     if (shouldEnable) {
+      // Build matching LUT so MediaPipe detection sees the same brightness boost
       const lut = winCam.lut || (winCam.lut = new Uint8Array(256));
-      const blk = winCam.black, scl = winCam.scale;
       for (let i = 0; i < 256; i++) {
-        const norm = Math.max(0, ((i - blk) * scl) / 255);
-        lut[i] = Math.round(Math.min(255, Math.pow(Math.min(1, norm), 0.78) * 255));
+        lut[i] = Math.min(255, Math.round(i * newScale));
       }
-      const pts = [];
-      for (let k = 0; k <= 32; k++) {
-        const idx = Math.min(255, Math.round((k / 32) * 255));
-        pts.push((lut[idx] / 255).toFixed(3));
-      }
-      const tv = pts.join(' ');
-      for (const id of ['win-gamma-r', 'win-gamma-g', 'win-gamma-b']) {
-        $(id)?.setAttribute('tableValues', tv);
-      }
-      video.style.filter = 'url(#win-cam-lift)';
     } else {
       winCam.lut = null;
-      video.style.filter = '';
     }
   }
 }
@@ -1275,7 +1275,7 @@ async function tuneWinCamera(fps, now) {
   if (now - winCam.settledAt < 1200 || now - winCam.tunedAt < 1800) return;
 
   if (fps >= 18) { winCam.lowAutoSecs = 0; return; }
-  if (fps <= 0 || fps >= 16) return;
+  if (fps <= 0) return;
 
   winCam.lowAutoSecs++;
   if (winCam.lowAutoSecs < 2) return;
@@ -1486,9 +1486,7 @@ function drawLandmarksOn(targetCanvas, targetCtx, lm, color, info, drawVideoBg =
   if (targetCanvas.width !== vw || targetCanvas.height !== vh) { targetCanvas.width = vw; targetCanvas.height = vh; }
   targetCtx.clearRect(0, 0, vw, vh);
   if (drawVideoBg) {
-    if (!isMacPlatform && winCam.liftActive) targetCtx.filter = 'url(#win-cam-lift)';
     targetCtx.drawImage(video, 0, 0, vw, vh);
-    if (!isMacPlatform && winCam.liftActive) targetCtx.filter = 'none';
   }
   if (!lm) return;
 
