@@ -169,6 +169,11 @@ function setView(view) {
   if (activeView === 'practice' && view !== 'practice') {
     pressedPracticeEl = null;
     $('arena-stage').innerHTML = '';
+    // Reset the cursor-driver's external-device state so the first hand move after
+    // simulation is never mistaken for a physical trackpad move (the driver's osAfter
+    // is stale from before practice started; on macOS the cursor may have drifted
+    // several pixels, triggering a false external-lock the moment live control resumes).
+    bridge.resetDriver?.();
   }
   activeView = view;
   handCursorActive = false;
@@ -1192,8 +1197,9 @@ function ensureTracker() {
       if (isWinPlatform) {
         try {
           // Nudge Windows MediaFoundation to select 30fps MJPEG over slow uncompressed / low-fps modes.
+          // Use a small resolution first — the AI model only needs ~256px; smaller = less auto-exposure lag.
           stream = await navigator.mediaDevices.getUserMedia({
-            video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30, min: 15 } },
+            video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30, min: 15, max: 30 } },
             audio: false,
           });
         } catch {
@@ -1213,7 +1219,15 @@ function ensureTracker() {
         const track = stream.getVideoTracks()[0];
         const st = track.getSettings();
         camInfo = `cam ${st.width}x${st.height}@${Math.round(st.frameRate || 0)}`;
-        if (isWinPlatform) startTrackPump(track);
+        if (isWinPlatform) {
+          // Try to disable Windows auto-exposure (AE) which causes camera FPS to drop to ~7fps
+          // in dim lighting — the most common cause of low FPS on Windows laptops.
+          const caps = track.getCapabilities?.() || {};
+          if (caps.exposureMode && caps.exposureMode.includes('manual')) {
+            track.applyConstraints({ advanced: [{ exposureMode: 'manual', exposureTime: 333 }] }).catch(() => {});
+          }
+          startTrackPump(track);
+        }
       } catch { }
       await video.play();
       if (PERF) rPerf('camera stream started', `dt=${Math.round(performance.now() - tC0)}ms`);
@@ -1399,9 +1413,10 @@ function statsTick(detectDt, now, frameMs = 0) {
     stats.lowFpsSecs = fps < 18 ? stats.lowFpsSecs + 1 : 0;
     if (stats.lowFpsSecs >= 3) enableLiteMode();
     if (stats.lowFpsSecs >= 3 && fps < 15 && activeView === 'live') {
-      $('last').textContent = usingTrackPump && lastCamFps < 15
-        ? `Low webcam FPS (${lastCamFps} fps) — improve lighting · Ctrl+Shift+D`
-        : `${fps} fps (${activeDelegate} ${avg.toFixed(0)}ms) · Ctrl+Shift+D`;
+      const camLow = usingTrackPump && lastCamFps > 0 && lastCamFps < 15;
+      $('last').textContent = camLow
+        ? `Webcam ${lastCamFps}fps — add lighting or disable Windows Camera low-light compensation · Ctrl+Shift+D`
+        : `${fps} fps (${activeDelegate} ${avg.toFixed(0)}ms · ${pathMode}) — Ctrl+Shift+D for details`;
     }
   }
   window.__air = { path: pathMode, pump: usingTrackPump ? 'track' : 'rvfc', camFps: lastCamFps, bench: benchInfo, cpuProbeMs: +cpuProbeMs.toFixed(1), battery: batInfo, fps, detectAvgMs: +avg.toFixed(1), frameAvgMs: +frameAvg.toFixed(1), gl: glStatus, lite: liteMode, detectMaxMs: +stats.detMax.toFixed(1), delegate: activeDelegate, tuning: !!tune, cam: camInfo };

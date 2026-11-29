@@ -490,6 +490,24 @@ async function createWindow() {
 
 ipcMain.on('input', (_e, ev) => inject(ev));
 ipcMain.on('reel-mode', (_e, m) => { reelMode = ['keys', 'wheel', 'reels', 'page'].includes(m) ? m : 'keys'; });
+// Called when the renderer transitions from practice/simulation back to live.
+// Clears the cursor driver's stale position state so the first real hand move is
+// never mistaken for a physical trackpad/mouse move (avoids the cursor-stuck bug on macOS).
+ipcMain.on('reset-driver', () => {
+  if (driver) {
+    driver.osAfter = null;
+    driver.osBefore = null;
+    driver.extUntil = 0;
+    driver.extPos = null;
+    driver.settleUntil = 0;
+    driver.lastMoveAt = -1e9;
+    driver.writeGraceUntil = 0;
+    driver.cur = null;
+    driver.target = null;
+    driver.lastInt = null;
+    driver._stopTimer();
+  }
+});
 // Save a gesture log (landmark numbers only, never camera images) wherever the user chooses.
 ipcMain.handle('save-log', async (_e, name, text) => {
   const r = await dialog.showSaveDialog(win, { defaultPath: path.join(app.getPath('documents'), name), filters: [{ name: 'Gesture log', extensions: ['jsonl'] }] });
@@ -512,6 +530,8 @@ app.commandLine.appendSwitch('disable-background-timer-throttling');
 if (process.platform === 'win32') {
   app.commandLine.appendSwitch('enable-gpu-rasterization');
   app.commandLine.appendSwitch('ignore-gpu-blocklist');
+  // Prevent GPU vsync from throttling the frame pump to 60fps or lower
+  app.commandLine.appendSwitch('disable-gpu-vsync');
   // NOTE: appendSwitch('disable-features', ...) REPLACES any earlier value, so every feature goes in ONE list.
   //  CalculateNativeWinOcclusion      stops Windows from deciding the window is "hidden" and pausing video frames
   //  UseEcoQoSForBackgroundProcess    stops Chromium putting the renderer on slow efficiency cores when unfocused
