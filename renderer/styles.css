@@ -796,6 +796,18 @@ input:focus-visible,
   margin-top: -2px;
 }
 
+.win-diag {
+  text-align: center;
+  font-size: 10.5px;
+  color: var(--text-muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  margin-top: -2px;
+}
+
+.win-diag:empty {
+  display: none;
+}
+
 .support-link {
   appearance: none;
   border: 0;

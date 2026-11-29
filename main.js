@@ -473,6 +473,9 @@ async function createWindow() {
   if (PERF) urlParams.push(`perf=${PERF_T0}`);
   if (process.env.AIR_PERF_LIVE === '1') urlParams.push('live=1');
   if (process.env.AIR_PERF_DELEGATE) urlParams.push(`delegate=${encodeURIComponent(process.env.AIR_PERF_DELEGATE)}`);
+  const hasArg = (re) => process.argv.some((a) => re.test(a));
+  if (process.env.AIR_FAST === '1' || hasArg(/^(?:\?fast=1|--fast(?:=1)?)$/i) || hasArg(/^\?.*(?:^|&)fast=1(?:&|$)/i)) urlParams.push('fast=1');
+  if (process.env.AIR_CONF === 'low' || hasArg(/^(?:\?conf=low|--conf=low)$/i) || hasArg(/^\?.*(?:^|&)conf=low(?:&|$)/i)) urlParams.push('conf=low');
   const urlQuery = urlParams.length ? `?${urlParams.join('&')}` : '';
   await win.loadURL(`http://127.0.0.1:${port}/renderer/index.html${urlQuery}`);
 

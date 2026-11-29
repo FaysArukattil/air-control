@@ -10,6 +10,10 @@ const msg = (text, err = false) => { $('msg').textContent = text; $('msg').class
 
 const bridge = window.air || { send() { }, setPinned() { }, setReelMode() { }, openExternal() { }, perf() { }, saveLog: async () => null, onInit() { } };
 const urlSearch = new URLSearchParams(location.search);
+const APP_VERSION = '1.0.46';
+const isMacPlatform = /mac/i.test(navigator.platform || navigator.userAgent || '');
+const WIN_QUALITY_MODE = !isMacPlatform && urlSearch.get('fast') !== '1';
+const WIN_LOW_CONF = !isMacPlatform && urlSearch.get('conf') === 'low';
 const PERF = urlSearch.has('perf');
 const PERF_LIVE = urlSearch.get('live') === '1';
 const PERF_DELEGATE = urlSearch.get('delegate');
@@ -22,7 +26,7 @@ let activeView = 'live'; // 'onboarding' | 'live' | 'practice' | 'gestures'
 // ---------- settings (persisted) ----------
 const KEY = 'air-control-settings-v7';
 const ONBOARD_KEY = 'air-control-onboarded-v2';
-const DEFAULT_SETTINGS = { sensitivity: 0.75, pin: true, soundGesture: true, brightnessGesture: true };
+const DEFAULT_SETTINGS = { sensitivity: 0.75, pin: true, soundGesture: true, brightnessGesture: true, goodCamera: false };
 const SETTINGS = { ...DEFAULT_SETTINGS };
 try {
   const saved = JSON.parse(localStorage.getItem(KEY) || '{}');
@@ -35,6 +39,7 @@ try {
 } catch { }
 SETTINGS.soundGesture = SETTINGS.soundGesture !== false;
 SETTINGS.brightnessGesture = SETTINGS.brightnessGesture !== false;
+SETTINGS.goodCamera = !!SETTINGS.goodCamera;
 
 const sensEl = $('sensitivity');
 const sensValEl = $('sensitivity-val');
@@ -44,7 +49,8 @@ function isDefaultSettings() {
   return Math.abs(SETTINGS.sensitivity - DEFAULT_SETTINGS.sensitivity) < 0.001 &&
     SETTINGS.pin === DEFAULT_SETTINGS.pin &&
     SETTINGS.soundGesture === DEFAULT_SETTINGS.soundGesture &&
-    SETTINGS.brightnessGesture === DEFAULT_SETTINGS.brightnessGesture;
+    SETTINGS.brightnessGesture === DEFAULT_SETTINGS.brightnessGesture &&
+    SETTINGS.goodCamera === DEFAULT_SETTINGS.goodCamera;
 }
 
 let resetFlashTimer = null;
@@ -54,6 +60,10 @@ function syncSettingsUI() {
   $('pin').checked = SETTINGS.pin;
   $('sound-gesture').checked = SETTINGS.soundGesture;
   $('brightness-gesture').checked = SETTINGS.brightnessGesture;
+  const gcRow = $('good-camera-row');
+  if (gcRow) gcRow.style.display = isMacPlatform ? 'none' : '';
+  const gcEl = $('good-camera');
+  if (gcEl) gcEl.checked = SETTINGS.goodCamera;
   const resetBtn = $('reset-settings');
   const resetHint = $('reset-hint');
   if (resetBtn && resetHint) {
@@ -113,6 +123,11 @@ $('brightness-gesture').onchange = (e) => {
   applySettings();
 };
 
+$('good-camera')?.addEventListener('change', (e) => {
+  SETTINGS.goodCamera = e.target.checked;
+  applySettings();
+});
+
 $('reset-settings')?.addEventListener('click', () => {
   Object.assign(SETTINGS, DEFAULT_SETTINGS);
   const resetBtn = $('reset-settings');
@@ -148,7 +163,6 @@ function clearAutoAdvance() {
 }
 
 let handCursorActive = false;
-const isMacPlatform = /mac/i.test(navigator.platform || navigator.userAgent || '');
 const vCursorPath = $('v-cursor-path');
 if (vCursorPath) {
   vCursorPath.setAttribute('fill', isMacPlatform ? '#111216' : '#ffffff');
@@ -1008,7 +1022,9 @@ bridge.onInit((d) => {
 });
 
 // ---------- camera + model ----------
-const DELEGATE_KEY = isMacPlatform ? 'air-control-delegate-v1' : 'air-control-delegate-win-v8';
+const DELEGATE_KEY = isMacPlatform
+  ? 'air-control-delegate-v1'
+  : WIN_QUALITY_MODE ? 'air-control-delegate-win-quality-v1' : 'air-control-delegate-win-v8';
 const GPU_TIMEOUT_MS = isMacPlatform ? 3500 : 6000;
 let perfVideoFrame = false, perfLandmark = false, perfMoved = false;
 let perfFrameCount = 0, perfDetectSum = 0, perfTotalSum = 0;
@@ -1134,10 +1150,15 @@ function ensureLandmarker() {
     const vision = await import('/node_modules/@mediapipe/tasks-vision/vision_bundle.mjs');
     const fileset = await vision.FilesetResolver.forVisionTasks('/node_modules/@mediapipe/tasks-vision/wasm');
     if (PERF) rPerf('wasm fileset resolved', `dt=${Math.round(performance.now() - tW0)}ms`);
+    const mpConf = isMacPlatform
+      ? { det: 0.6, pres: 0.6, track: 0.6 }
+      : (WIN_QUALITY_MODE && !WIN_LOW_CONF)
+        ? { det: 0.5, pres: 0.5, track: 0.5 }
+        : { det: 0.30, pres: 0.22, track: 0.22 };
     makeLandmarkerFn = (delegate) => vision.HandLandmarker.createFromOptions(fileset, {
       baseOptions: { modelAssetPath: '/models/hand_landmarker.task', delegate },
       runningMode: 'VIDEO', numHands: 1,
-      minHandDetectionConfidence: isMacPlatform ? 0.6 : 0.30, minHandPresenceConfidence: isMacPlatform ? 0.6 : 0.22, minTrackingConfidence: isMacPlatform ? 0.6 : 0.22,
+      minHandDetectionConfidence: mpConf.det, minHandPresenceConfidence: mpConf.pres, minTrackingConfidence: mpConf.track,
     });
 
     const glOk = isMacPlatform ? true : probeGL().ok;
@@ -1169,7 +1190,7 @@ function ensureLandmarker() {
 }
 
 async function maybeSwitchSlowGpuToCpu(avgMs) {
-  if (gpuSwapStarted || !makeLandmarkerFn || PERF_DELEGATE) return;
+  if (WIN_QUALITY_MODE || gpuSwapStarted || !makeLandmarkerFn || PERF_DELEGATE) return;
   gpuSwapStarted = true;
   try {
     const prev = landmarker;
@@ -1231,11 +1252,19 @@ function ensureTracker() {
           pushTimeline(`cam-init (mac): ${stream.getVideoTracks()[0].label || 'unknown'} | ${camInfo}`);
         } catch { }
       } else {
-        const winConstraints = [
-          { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 60, min: 20 } },
-          { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30, min: 15 } },
-          { width: { ideal: 640 }, height: { ideal: 480 } },
-        ];
+        // Quality mode mirrors macOS: request highest resolution first with NO min frame rate cap.
+        const winConstraints = WIN_QUALITY_MODE
+          ? [
+              { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
+              { width: { ideal: 960 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
+              { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } },
+              true,
+            ]
+          : [
+              { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 60, min: 20 } },
+              { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30, min: 15 } },
+              { width: { ideal: 640 }, height: { ideal: 480 } },
+            ];
         let lastCamErr;
         for (const v of winConstraints) {
           try { stream = await navigator.mediaDevices.getUserMedia({ video: v, audio: false }); break; }
@@ -1250,9 +1279,25 @@ function ensureTracker() {
             const devs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput');
             const rgb = devs.find((d) => d.label && !BAD_CAM.test(d.label));
             if (rgb) {
-              const s2 = await navigator.mediaDevices.getUserMedia({ video: { deviceId: { exact: rgb.deviceId }, width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } }, audio: false });
-              stream.getTracks().forEach((t) => t.stop());
-              stream = s2;
+              const rgbConstraints = WIN_QUALITY_MODE
+                ? [
+                    { deviceId: { exact: rgb.deviceId }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
+                    { deviceId: { exact: rgb.deviceId }, width: { ideal: 960 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
+                    { deviceId: { exact: rgb.deviceId }, width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } },
+                    { deviceId: { exact: rgb.deviceId } },
+                  ]
+                : [
+                    { deviceId: { exact: rgb.deviceId }, width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } },
+                  ];
+              let s2 = null;
+              for (const v of rgbConstraints) {
+                try { s2 = await navigator.mediaDevices.getUserMedia({ video: v, audio: false }); break; }
+                catch { }
+              }
+              if (s2) {
+                stream.getTracks().forEach((t) => t.stop());
+                stream = s2;
+              }
             }
           }
         } catch { }
@@ -1285,7 +1330,7 @@ function ensureTracker() {
           }
           winCam.mode = 'auto';
           startCamFpsCounter();
-          pushTimeline(`cam-init: ${winTrack.label || 'unknown'} | ${camInfo} | GL=${probeGL().renderer} | enhOk=${!!winEnhancer?.ok}`);
+          pushTimeline(`cam-init: ${winTrack.label || 'unknown'} | ${camInfo} | Q=${WIN_QUALITY_MODE ? 'on' : 'off'} | conf=${WIN_QUALITY_MODE && !WIN_LOW_CONF ? '0.5' : '0.3/0.22'} | GL=${probeGL().renderer} | enhOk=${!!winEnhancer?.ok}`);
         } catch { /* Driver doesn't expose these controls: nothing to reset */ }
       }
       if (PERF) rPerf('camera stream started', `dt=${Math.round(performance.now() - tC0)}ms`);
@@ -1332,7 +1377,7 @@ lumaCanvas.width = 16; lumaCanvas.height = 12;
 const lumaCtx = lumaCanvas.getContext('2d', { willReadFrequently: true, alpha: false });
 const lumaSamples = new Uint8Array(16 * 12);
 let winTrack = null, winCaps = null;
-const winEnhancer = !isMacPlatform && winPreview ? new WinLowLightEnhancer(winPreview) : null;
+const winEnhancer = (!isMacPlatform && !WIN_QUALITY_MODE && winPreview) ? new WinLowLightEnhancer(winPreview) : null;
 const winCam = {
   rawLuma: 128, p5: 10, p95: 200,
   scale: 1.0, black: 0, appliedScale: 1.0, appliedBlack: 0, liftActive: false,
@@ -1340,6 +1385,7 @@ const winCam = {
   tunedAt: 0, settledAt: 0, tunerBusy: false, tunedFinal: false,
   tried720: false, switched720: false, lumaSeq: 0,
   camFps: 0, trial720: '', triedUvcUnlock: false, uvcUnlockWorked: false, lowLightFallback: false, darkRawSecs: 0, tried320: false, trial320: '', manualAt: 0, baseCamFps: 0, verified: false, giveUp: false, briSteps: 0, gainEma: null, darkSecs: 0, expStepped: false, flatSecs: 0,
+  cpuCapW: 960, detectInput: '',
   // Stage-1 diagnostic: each decision tuneWinCamera() makes is appended here (capped at 30 entries).
   tuneLog: [],
 };
@@ -1409,7 +1455,8 @@ function measureWinLuma() {
   winCam.rawLuma = Math.round(sum / n);
   winCam.p5 = lumaSamples[Math.floor(n * 0.05)];
   winCam.p95 = lumaSamples[Math.floor(n * 0.95)];
-  updateWinLift(winCam.rawLuma);
+  // In WIN_QUALITY_MODE, luma runs purely for diagnostics and must not drive CSS filter or CPU LUT changes.
+  if (!WIN_QUALITY_MODE && !SETTINGS.goodCamera) updateWinLift(winCam.rawLuma);
 }
 
 // The camera driver (not this app) remembers brightness / contrast / exposure between runs, so anything we change must be undone.
@@ -1448,6 +1495,8 @@ async function revertWinToAuto(giveUp) {
 window.addEventListener('pagehide', () => { try { if (winTrack && winCam.mode === 'manual') { winTrack.applyConstraints({ advanced: [{ exposureMode: 'continuous' }] }); } } catch { } });
 
 async function tuneWinCamera(fps, now) {
+  if (WIN_QUALITY_MODE) return;
+  if (SETTINGS.goodCamera) return;  // user chose "Good Camera" — skip all tuning
   if (!winTrack || !winCaps || winCam.tunerBusy) return;
   if (now - winCam.settledAt < 1500 || now - winCam.tunedAt < 2200) return;
   const camFps = winCam.camFps;
@@ -1676,6 +1725,21 @@ function getDetectInput() {
   const vw = video.videoWidth, vh = video.videoHeight;
   if (!vw || !vh) return video;
 
+  if (WIN_QUALITY_MODE || SETTINGS.goodCamera) {
+    // Quality mode (or Good Camera toggle): zero WebGL enhancer, zero CPU LUT, zero CSS filter, zero-copy <video> on GPU at full camera resolution.
+    if (video.style.filter) video.style.filter = '';
+    if (winPreview && !winPreview.hidden) winPreview.hidden = true;
+    if (activeDelegate === 'CPU' && vw > winCam.cpuCapW) {
+      const w = winCam.cpuCapW, h = Math.max(1, Math.round(w * (vh / vw)));
+      if (detectCanvas.width !== w || detectCanvas.height !== h) { detectCanvas.width = w; detectCanvas.height = h; }
+      detectCtx.drawImage(video, 0, 0, w, h);
+      winCam.detectInput = `${w}x${h}`;
+      return detectCtx.getImageData(0, 0, w, h);
+    }
+    winCam.detectInput = `${vw}x${vh}`;
+    return video;
+  }
+
   // Prefer the zero-readback WebGL2 computational low-light pipeline whenever the image is dim OR low-contrast
   // (e.g. compressed pedestal L65/67/69 in manual-shutter mode).
   const needEnhance = winCam.p95 < 150 || winCam.rawLuma < 115 || (winCam.p95 - winCam.p5) < 45;
@@ -1688,8 +1752,10 @@ function getDetectInput() {
         const w = Math.min(enh.width, 384), h = Math.max(1, Math.round(w * (enh.height / enh.width)));
         if (detectCanvas.width !== w || detectCanvas.height !== h) { detectCanvas.width = w; detectCanvas.height = h; }
         detectCtx.drawImage(enh, 0, 0, w, h);
+        winCam.detectInput = `${w}x${h}`;
         return detectCtx.getImageData(0, 0, w, h);
       }
+      winCam.detectInput = `${enh.width}x${enh.height}`;
       return enh;
     }
   } else if (winEnhancer?.active) {
@@ -1713,6 +1779,7 @@ function getDetectInput() {
         d[i + 2] = lut[d[i + 2]];
       }
     }
+    winCam.detectInput = `${w}x${h}`;
     if (activeDelegate === 'CPU') return img;
     detectCtx.putImageData(img, 0, 0);
     return detectCanvas;
@@ -1721,8 +1788,10 @@ function getDetectInput() {
     const w = 640, h = Math.max(1, Math.round(w * (vh / vw)));
     if (detectCanvas.width !== w || detectCanvas.height !== h) { detectCanvas.width = w; detectCanvas.height = h; }
     detectCtx.drawImage(video, 0, 0, w, h);
+    winCam.detectInput = `${w}x${h}`;
     return detectCanvas;
   }
+  winCam.detectInput = `${vw}x${vh}`;
   return video;
 }
 
@@ -1739,7 +1808,9 @@ function updateWinStats(detectDt, now) {
   const _caps = winCaps ? Object.fromEntries(Object.entries(winCaps).map(([k, v]) => [k, v])) : null;
   const _settings = winTrack?.getSettings?.() ?? null;
   window.__air = {
-    fps, camFps: winCam.camFps, detectAvgMs: +avg.toFixed(1), delegate: activeDelegate, cam: camInfo, lowFpsMode, briSteps: winCam.briSteps,
+    version: APP_VERSION, winQualityMode: WIN_QUALITY_MODE,
+    fps, camFps: winCam.camFps, detectAvgMs: +avg.toFixed(1), delegate: activeDelegate, cam: camInfo,
+    detectInput: winCam.detectInput, lowFpsMode, briSteps: winCam.briSteps,
     expMode: winCam.mode, expTarget: winCam.expTarget, rawLuma: winCam.rawLuma,
     p5: winCam.p5, p95: winCam.p95, scale: +winCam.scale.toFixed(2),
     enhActive: !!winEnhancer?.active,
@@ -1765,32 +1836,43 @@ function updateWinStats(detectDt, now) {
     recoverLandmarker();
   }
 
-  if (activeDelegate === 'GPU' && !gpuSwapStarted && winStats.frames >= 5 && fps < 18 && avg > 42) {
+  // Quality mode: NEVER switch GPU -> CPU on slow timing; only CPU step-down from 960 -> 640 if avg > 60ms.
+  if (WIN_QUALITY_MODE) {
+    if (activeDelegate === 'CPU' && winStats.frames >= 5 && avg > 60 && winCam.cpuCapW > 640) {
+      winCam.cpuCapW = 640;
+      pushTimeline(`cpu-scale-step-down: 960->640 (detectAvg=${avg.toFixed(1)}ms)`);
+    }
+  } else if (activeDelegate === 'GPU' && !gpuSwapStarted && winStats.frames >= 5 && fps < 18 && avg > 42) {
     maybeSwitchSlowGpuToCpu(avg);
   }
-  winStats.lowSecs = (fps > 0 && fps < 18) ? winStats.lowSecs + 1 : 0;
+  const lowFpsThr = WIN_QUALITY_MODE ? 10 : 18;
+  winStats.lowSecs = (fps > 0 && fps < lowFpsThr) ? winStats.lowSecs + 1 : 0;
   if (winStats.lowSecs >= 2 && !lowFpsMode) {
     lowFpsMode = true;
     applySettings();
-  } else if (fps >= 18 && lowFpsMode) {
+  } else if (fps >= lowFpsThr && lowFpsMode) {
     lowFpsMode = false;
     applySettings();
   }
-  const expStr = winCam.mode === 'manual' ? `exp:${winCam.expTarget}` : 'auto';
+  const camActual = video.videoWidth ? `${video.videoWidth}x${video.videoHeight}@${winCam.camFps}` : camInfo;
+  const expStr = winCam.mode === 'manual' ? `manual(${winCam.expTarget})` : 'auto';
+  const enhState = winEnhancer?.active ? 'on' : 'off';
+  const diagSummary = `v${APP_VERSION} · Q:${WIN_QUALITY_MODE ? 'on' : 'off'} · cam:${camActual} · ${activeDelegate} · in:${winCam.detectInput || '-'} · ${avg.toFixed(0)}ms · exp:${expStr} · enh:${enhState}`;
   const enhStr = winEnhancer?.active ? `enh B${Math.round(winEnhancer.blackEma * 255)}/S${Math.round(winEnhancer.spanEma * 255)}` : `lift x${winCam.scale.toFixed(2)}`;
-  pushTimeline(`${fps}fps (cam ${winCam.camFps}) | ${activeDelegate} ${avg.toFixed(0)}ms | ${expStr} | bri+${winCam.briSteps} | ${enhStr} | L${winCam.p5}/${winCam.rawLuma}/${winCam.p95}`);
+  pushTimeline(`${fps}fps (cam ${winCam.camFps}) | Q=${WIN_QUALITY_MODE ? 'on' : 'off'} | ${activeDelegate} ${avg.toFixed(0)}ms | in=${winCam.detectInput || '-'} | ${expStr} | enh=${enhState} | ${enhStr} | L${winCam.p5}/${winCam.rawLuma}/${winCam.p95}`);
+  if ($('win-diag')) $('win-diag').textContent = diagSummary;
 
   if (winCam.p95 >= 70 || winEnhancer?.active) winCam.darkSecs = 0;
   if (debugOverlay && activeView === 'live' && $('last')) {
-    $('last').textContent = `v1.0.45 · ${fps} fps (cam ${winCam.camFps}) · ${activeDelegate} ${avg.toFixed(0)}ms · ${expStr} · bri+${winCam.briSteps} · ${enhStr} · L${winCam.p5}/${winCam.rawLuma}/${winCam.p95}`;
-  } else if (winCam.p95 < 70 && (!winEnhancer?.active || (winCam.p95 - winCam.p5) < 2) && ++winCam.darkSecs >= 4 && activeView === 'live' && $('last')) {
+    $('last').textContent = `${diagSummary} · L${winCam.p5}/${winCam.rawLuma}/${winCam.p95}`;
+  } else if (!WIN_QUALITY_MODE && winCam.p95 < 70 && (!winEnhancer?.active || (winCam.p95 - winCam.p5) < 2) && ++winCam.darkSecs >= 4 && activeView === 'live' && $('last')) {
     $('last').textContent = 'Camera image is very dark. Turn on a light or face a window.';
   } else if (winStats.lowSecs >= 4 && activeView === 'live' && $('last')) {
     winStats.shownHint = true;
     $('last').textContent = avg < 35
-      ? `Low webcam FPS (${fps} fps) — improve lighting · Ctrl+Shift+D`
+      ? `Low webcam FPS (${fps} fps) · Ctrl+Shift+D`
       : `${fps} fps (${activeDelegate} ${avg.toFixed(0)}ms) · Ctrl+Shift+D`;
-  } else if (winStats.shownHint && fps >= 18 && activeView === 'live' && $('last')) {
+  } else if (winStats.shownHint && fps >= lowFpsThr && activeView === 'live' && $('last')) {
     winStats.shownHint = false;
     $('last').textContent = '';
   }
@@ -1821,7 +1903,7 @@ function processFrame() {
     const tD1 = needTiming ? performance.now() : 0;
     const detectDt = needTiming ? (tD1 - tD0) : 0;
 
-    if (activeDelegate === 'GPU' && !gpuSwapStarted) {
+    if (!WIN_QUALITY_MODE && activeDelegate === 'GPU' && !gpuSwapStarted) {
       if (realFrameSeq >= 2 && realFrameSeq < 10) {
         gpuWatchCount++;
         gpuWatchSum += detectDt;
