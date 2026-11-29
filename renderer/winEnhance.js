@@ -34,8 +34,8 @@ void main() {
   }
   vec3 prev = texture(uPrev, vUv).rgb;
   float diff = length(curr - prev);
-  // Motion gate: static pixels lightly denoise (0.45), any hand motion updates immediately (0.96) with zero ghosting
-  float alpha = mix(0.45, 0.96, smoothstep(0.012, 0.06, diff));
+  // Motion gate: static pixels lightly denoise (0.55), any hand motion updates immediately (1.0) even in dim scenes
+  float alpha = mix(0.55, 1.0, smoothstep(0.005, 0.025, diff));
   outColor = vec4(mix(prev, curr, alpha), 1.0);
 }`;
 
@@ -67,19 +67,18 @@ void main() {
   float w3 = exp(-abs(luma(n3) - lc) * 28.0);
   vec3 denoised = (c + n0 * w0 + n1 * w1 + n2 * w2 + n3 * w3) / (1.0 + w0 + w1 + w2 + w3);
 
-  // Luma-preserving black-level subtraction + contrast stretch + shadow lift.
-  // Subtracting a scalar black level from RGB directly amplifies dark-current color bias (turning dim frames blue/purple).
-  // Instead, stretch luma cleanly and scale RGB proportionally while suppressing extreme chroma noise when signal span is tiny.
+  // Luma-preserving black-level subtraction + soft-shoulder stretch + shadow lift.
+  // Soft shoulder prevents lit skin/palm highlights from clipping flat to 1.0 (white), keeping finger edges crisp for MediaPipe.
   float y = max(luma(denoised), 0.004);
-  float yNorm = clamp((y - uBlack) / max(uSpan, 0.02), 0.0, 1.0);
+  float yRaw = max((y - uBlack) / max(uSpan, 0.04), 0.0);
+  float yNorm = clamp(yRaw / (1.0 + max(yRaw - 0.72, 0.0) * 0.65), 0.0, 1.0);
   float yLift = pow(yNorm, uGamma);
-  yLift = clamp(mix(yLift, yLift * yLift * (3.0 - 2.0 * yLift), 0.25), 0.0, 1.0);
 
-  // Reconstruct chroma around lifted luma so grey camera pedestals don't desaturate skin tones into B&W,
-  // while fading chroma near black (yLift -> 0) so dark-current color bias never tints shadows.
+  // Scale chroma proportionally with luma gain so dim scenes stay full-color instead of turning B&W,
+  // while fading chroma near true black or when signal span is near-zero noise.
   vec3 chroma = denoised - vec3(y);
-  float chromaScale = clamp(yLift / max(y - uBlack * 0.75, 0.06), 1.0, 2.6);
-  float chromaKeep = smoothstep(0.02, 0.10, uSpan) * smoothstep(0.0, 0.12, yLift);
+  float chromaScale = clamp(yLift / max(y - uBlack * 0.75, 0.03), 1.0, 6.5);
+  float chromaKeep = smoothstep(0.015, 0.05, uSpan) * smoothstep(0.0, 0.08, yLift);
   vec3 finalRgb = clamp(vec3(yLift) + chroma * chromaScale * chromaKeep, 0.0, 1.0);
   outColor = vec4(finalRgb, 1.0);
 }`;
@@ -251,10 +250,10 @@ export class WinLowLightEnhancer {
     if (this.w !== w || this.h !== h) this._resize(w, h);
 
     // Smooth black-level pedestal & contrast span so exposure never pumps/flickers.
-    // E.g. for L66/68/72: blackTarget = 65/255, spanTarget = max(6*1.15, 5)/255 ≈ 6.9/255.
+    // Leave headroom above p95 (1.65x span, floor 18) so lit skin/palm never clips flat to white.
     const blackTarget = Math.max(0, (p5 - 1) / 255);
     const rawSpan = Math.max(p95 - p5, 1);
-    const spanTarget = Math.max(rawSpan * 1.15, 5) / 255;
+    const spanTarget = Math.max(rawSpan * 1.65, 18) / 255;
     if (this.firstFrame) {
       this.blackEma = blackTarget;
       this.spanEma = spanTarget;
@@ -262,8 +261,7 @@ export class WinLowLightEnhancer {
       this.blackEma = this.blackEma * 0.85 + blackTarget * 0.15;
       this.spanEma = this.spanEma * 0.85 + spanTarget * 0.15;
     }
-    // Stronger gamma lift when overall scene is dark (e.g. L2/15/33 at 30fps)
-    const gamma = rawLuma < 35 ? 0.46 : rawLuma < 85 ? 0.58 : rawLuma < 120 ? 0.75 : 0.88;
+    const gamma = rawLuma < 35 ? 0.58 : rawLuma < 85 ? 0.68 : rawLuma < 120 ? 0.80 : 0.90;
 
     gl.bindVertexArray(this.vao);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
