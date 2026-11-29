@@ -138,6 +138,11 @@ async function drain() {
   busy = false;
 }
 
+const winClick = (btn) => new Promise((resolve) => {
+  libnut.mouseToggle('down', btn);
+  setTimeout(() => { libnut.mouseToggle('up', btn); resolve(); }, 15);
+});
+
 function perform(ev) {
   if (!libnut) return;
   switch (ev.type) {
@@ -151,8 +156,8 @@ function perform(ev) {
     // libnut is synchronous (no async/promise overhead) => the click lands the instant the gesture fires
     case 'down': isDown = true; return libnut.mouseToggle('down', 'left');
     case 'up': isDown = false; return libnut.mouseToggle('up', 'left');
-    case 'click': return libnut.mouseClick('left');
-    case 'rclick': return libnut.mouseClick('right');
+    case 'click': return process.platform === 'win32' ? winClick('left') : libnut.mouseClick('left');
+    case 'rclick': return process.platform === 'win32' ? winClick('right') : libnut.mouseClick('right');
     case 'reel': {
       const next = ev.dir === 'next';
       return isPageContext().then((pageCtx) => {
@@ -403,14 +408,24 @@ async function createWindow() {
       contextIsolation: true, nodeIntegration: false, backgroundThrottling: false,
     },
   });
-  win.setAlwaysOnTop(true, 'floating');
+  win.setAlwaysOnTop(true, process.platform === 'darwin' ? 'floating' : 'normal');
   win.setMenuBarVisibility(false);
-  if (process.platform === 'win32') win.removeMenu();
+  if (process.platform === 'win32') {
+    win.removeMenu();
+    // Explicitly disable background throttling via webContents API in addition to webPreferences.
+    win.webContents.setBackgroundThrottling(false);
+  }
   perfMark('window created');
   win.once('ready-to-show', () => {
     perfMark('window shown');
     win.show();
     ensureAccessibilityAccess();
+  });
+  win.on('minimize', () => { releaseIfDown(); });
+  win.on('close', () => { releaseIfDown(); });
+  win.on('closed', () => {
+    win = null;
+    if (osd && !osd.isDestroyed()) osd.close();
   });
   win.webContents.on('did-finish-load', async () => {
     const nutOk = await nutPromise;
@@ -442,7 +457,7 @@ ipcMain.handle('save-log', async (_e, name, text) => {
   fs.writeFileSync(r.filePath, text);
   return r.filePath;
 });
-ipcMain.on('pin', (_e, v) => win && win.setAlwaysOnTop(!!v, 'floating'));
+ipcMain.on('pin', (_e, v) => win && win.setAlwaysOnTop(!!v, process.platform === 'darwin' ? 'floating' : 'normal'));
 ipcMain.on('open-external', (_e, url) => { if (typeof url === 'string' && /^https:\/\//.test(url)) shell.openExternal(url); });
 ipcMain.on('tracking-active', (_e, active) => {
   if (active && powerBlockerId === null) powerBlockerId = powerSaveBlocker.start('prevent-app-suspension');
@@ -454,7 +469,18 @@ app.commandLine.appendSwitch('log-level', '3');
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
 if (process.platform === 'win32') {
-  app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+  // Disable Windows occlusion/power throttling AND D3D11 zero-copy camera capture (which stalls
+  // to ~7 fps on hybrid-graphics Intel/AMD + NVIDIA laptops when sharing frames across GPUs).
+  app.commandLine.appendSwitch('disable-features',
+    'CalculateNativeWinOcclusion,UseEcoQoSForBackgroundProcess,IntensiveWakeUpThrottling,MediaFoundationD3D11VideoCapture,ZeroCopyVideoCapture');
+  // Keep timer resolution high (prevents Chrome capping JS timers to ~1 fps when occluded)
+  app.commandLine.appendSwitch('disable-background-timer-throttling');
+  // Force D3D11 ANGLE backend — more stable than D3D12 on hybrid-graphics (Optimus) laptops
+  app.commandLine.appendSwitch('use-angle', 'd3d11');
+  // Allow GPU even if on the blocklist; MediaPipe GPU delegate benefits from this
+  app.commandLine.appendSwitch('ignore-gpu-blocklist');
+  // Disable VSync throttling so the render loop isn't capped to monitor refresh
+  app.commandLine.appendSwitch('disable-gpu-vsync');
 }
 process.on('SIGTERM', () => { releaseIfDown(); app.exit(0); });
 app.whenReady().then(createWindow);

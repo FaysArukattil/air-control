@@ -62,15 +62,19 @@ function syncSettingsUI() {
   window.glassSyncSlider?.();
 }
 
+let lowFpsMode = false;
+
 function applySettings() {
   const soundOn = SETTINGS.soundGesture !== false;
   const brightnessOn = SETTINGS.brightnessGesture !== false;
   if (engine) {
     engine.configure({
       sensitivity: SETTINGS.sensitivity,
-      minCutoff: 0.96 / 1.2,
+      minCutoff: lowFpsMode ? 1.4 : (0.96 / 1.2),
       pinchClose: DEFAULTS.pinchClose,
       pinchOpen: Math.max(DEFAULTS.pinchOpen, DEFAULTS.pinchClose * 1.6),
+      pinchConfirmFrames: lowFpsMode ? 1 : DEFAULTS.pinchConfirmFrames,
+      releaseConfirmFrames: lowFpsMode ? 1 : DEFAULTS.releaseConfirmFrames,
       reelHoldMs: DEFAULTS.reelHoldMs,
       volumeEnabled: soundOn,
       brightnessEnabled: brightnessOn,
@@ -994,7 +998,7 @@ bridge.onInit((d) => {
 });
 
 // ---------- camera + model ----------
-const DELEGATE_KEY = 'air-control-delegate-v1';
+const DELEGATE_KEY = isMacPlatform ? 'air-control-delegate-v1' : 'air-control-delegate-win-v2';
 const GPU_TIMEOUT_MS = 3500;
 let perfVideoFrame = false, perfLandmark = false, perfMoved = false;
 let perfFrameCount = 0, perfDetectSum = 0, perfTotalSum = 0;
@@ -1003,6 +1007,16 @@ let landmarkerPromise = null;
 let activeDelegate = 'GPU';
 let makeLandmarkerFn = null;
 let gpuWatchCount = 0, gpuWatchSum = 0, gpuSwapStarted = false;
+let camInfo = '';
+let debugOverlay = false;
+try { debugOverlay = localStorage.getItem('air-control-debug') === '1'; } catch { }
+window.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'd') {
+    debugOverlay = !debugOverlay;
+    try { localStorage.setItem('air-control-debug', debugOverlay ? '1' : '0'); } catch { }
+    if (!debugOverlay && $('last')) $('last').textContent = '';
+  }
+});
 
 function withTimeout(promise, ms) {
   return Promise.race([
@@ -1087,12 +1101,43 @@ function ensureTracker() {
     msg('Starting camera and model…');
     const camTask = (async () => {
       const tC0 = PERF ? performance.now() : 0;
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: isMacPlatform ? 60 : 30 } },
-        audio: false,
-      });
+      let stream;
+      if (isMacPlatform) {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 60 } },
+          audio: false,
+        });
+      } else {
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30, min: 15, max: 30 } },
+            audio: false,
+          });
+        } catch {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } },
+            audio: false,
+          });
+        }
+      }
       video.srcObject = stream;
       await video.play();
+      // Windows: UVC webcams often cap frame rate to 7.5 fps in dim lighting due to auto-exposure.
+      // Clamp manual exposureTime to the driver's supported [min, max] range when supported.
+      if (!isMacPlatform) {
+        try {
+          const track = stream.getVideoTracks()[0];
+          const st = track.getSettings?.() || {};
+          camInfo = `${st.width || 0}x${st.height || 0}@${Math.round(st.frameRate || 0)}`;
+          const caps = track.getCapabilities?.() || {};
+          if (caps.exposureMode?.includes('manual') && caps.exposureTime) {
+            const { min = 10, max = 10000, step = 1 } = caps.exposureTime;
+            const clamped = Math.min(max, Math.max(min, 333));
+            const exposureTime = Math.round((clamped - min) / step) * step + min;
+            await track.applyConstraints({ advanced: [{ exposureMode: 'manual', exposureTime }] });
+          }
+        } catch { /* Driver doesn't support UVC manual exposure — skip silently */ }
+      }
       if (PERF) rPerf('camera stream started', `dt=${Math.round(performance.now() - tC0)}ms`);
     })();
     const modelTask = ensureLandmarker();
@@ -1127,15 +1172,76 @@ let lastVideoTime = -1;
 
 let firstResultReady = false;
 let realFrameSeq = 0;
-function loop() {
+let lastLoopAt = 0;
+let loopStarted = false;
+
+const detectCanvas = document.createElement('canvas');
+const detectCtx = detectCanvas.getContext('2d', { willReadFrequently: true, alpha: false });
+const winStats = { t0: performance.now(), frames: 0, detSum: 0, lowSecs: 0, shownHint: false };
+
+function getDetectInput() {
+  if (isMacPlatform) return video;
+  const vw = video.videoWidth, vh = video.videoHeight;
+  if (!vw || !vh) return video;
+  if (activeDelegate === 'CPU') {
+    const w = Math.min(vw, 384), h = Math.max(1, Math.round(w * (vh / vw)));
+    if (detectCanvas.width !== w || detectCanvas.height !== h) { detectCanvas.width = w; detectCanvas.height = h; }
+    detectCtx.drawImage(video, 0, 0, w, h);
+    return detectCtx.getImageData(0, 0, w, h);
+  }
+  if (vw > 640) {
+    const w = 640, h = Math.max(1, Math.round(w * (vh / vw)));
+    if (detectCanvas.width !== w || detectCanvas.height !== h) { detectCanvas.width = w; detectCanvas.height = h; }
+    detectCtx.drawImage(video, 0, 0, w, h);
+    return detectCanvas;
+  }
+  return video;
+}
+
+function updateWinStats(detectDt, now) {
+  winStats.frames++;
+  winStats.detSum += detectDt;
+  if (now - winStats.t0 < 1000) return;
+  const dtSec = (now - winStats.t0) / 1000;
+  const fps = Math.round(winStats.frames / dtSec);
+  const avg = winStats.frames ? winStats.detSum / winStats.frames : 0;
+  window.__air = { fps, detectAvgMs: +avg.toFixed(1), delegate: activeDelegate, cam: camInfo, lowFpsMode };
+
+  if (activeDelegate === 'GPU' && !gpuSwapStarted && fps < 18 && avg > 34) {
+    maybeSwitchSlowGpuToCpu(avg);
+  }
+  winStats.lowSecs = (fps > 0 && fps < 15) ? winStats.lowSecs + 1 : 0;
+  if (winStats.lowSecs >= 2 && !lowFpsMode) {
+    lowFpsMode = true;
+    applySettings();
+  } else if (fps >= 18 && lowFpsMode) {
+    lowFpsMode = false;
+    applySettings();
+  }
+  if (debugOverlay && activeView === 'live' && $('last')) {
+    $('last').textContent = `${fps} fps · ${activeDelegate} ${avg.toFixed(0)}ms · ${camInfo}`;
+  } else if (winStats.lowSecs >= 3 && activeView === 'live' && $('last')) {
+    winStats.shownHint = true;
+    $('last').textContent = avg < 35
+      ? `Low webcam FPS (${fps} fps) — improve lighting · Ctrl+Shift+D`
+      : `${fps} fps (${activeDelegate} ${avg.toFixed(0)}ms) · Ctrl+Shift+D`;
+  } else if (winStats.shownHint && fps >= 18 && activeView === 'live' && $('last')) {
+    winStats.shownHint = false;
+    $('last').textContent = '';
+  }
+  winStats.frames = 0; winStats.detSum = 0; winStats.t0 = now;
+}
+
+function processFrame() {
+  lastLoopAt = performance.now();
   if (video.readyState >= 2 && video.currentTime !== lastVideoTime) {
     lastVideoTime = video.currentTime;
     const now = Math.max(lastDetectTs + 1, performance.now());
     lastDetectTs = now;
     if (PERF && !perfVideoFrame) { perfVideoFrame = true; rPerf('first video frame', `${video.videoWidth}x${video.videoHeight}`); }
-    const needTiming = PERF || (activeDelegate === 'GPU' && !gpuSwapStarted && realFrameSeq < 10);
+    const needTiming = !isMacPlatform || PERF || (activeDelegate === 'GPU' && !gpuSwapStarted && realFrameSeq < 10);
     const tD0 = needTiming ? performance.now() : 0;
-    const res = landmarker.detectForVideo(video, now);
+    const res = landmarker.detectForVideo(getDetectInput(), now);
     const tD1 = needTiming ? performance.now() : 0;
     const detectDt = needTiming ? (tD1 - tD0) : 0;
 
@@ -1166,6 +1272,7 @@ function loop() {
     const kt = frameEvents.find((e) => e.type === 'knobTarget');
     if (kt) $('last').textContent = 'Active: ' + kt.target;
     draw(lm, info);
+    if (!isMacPlatform) updateWinStats(detectDt, performance.now());
     if (PERF) {
       const tEnd = performance.now();
       perfFrameCount++;
@@ -1176,7 +1283,25 @@ function loop() {
       }
     }
   }
-  (video.requestVideoFrameCallback ? video.requestVideoFrameCallback.bind(video) : requestAnimationFrame)(loop);
+}
+
+function loop() {
+  if (loopStarted) return;
+  loopStarted = true;
+  processFrame();
+  const scheduleNext = video.requestVideoFrameCallback
+    ? (cb) => video.requestVideoFrameCallback(cb)
+    : (cb) => requestAnimationFrame(cb);
+  const onFrame = () => {
+    processFrame();
+    scheduleNext(onFrame);
+  };
+  scheduleNext(onFrame);
+  // Windows: rVFC throttles when Air Control is behind other windows or occluded.
+  // One guarded watchdog polls processFrame() only if >40 ms passed since last tick (never duplicates rVFC).
+  if (!isMacPlatform) {
+    setInterval(() => { if (performance.now() - lastLoopAt > 40) processFrame(); }, 33);
+  }
 }
 
 const FINGER_TIPS = [4, 8, 12, 16, 20];
