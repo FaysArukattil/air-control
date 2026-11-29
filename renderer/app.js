@@ -999,7 +999,7 @@ bridge.onInit((d) => {
 
 // ---------- camera + model ----------
 const DELEGATE_KEY = isMacPlatform ? 'air-control-delegate-v1' : 'air-control-delegate-win-v2';
-const GPU_TIMEOUT_MS = 3500;
+const GPU_TIMEOUT_MS = isMacPlatform ? 3500 : 6000;
 let perfVideoFrame = false, perfLandmark = false, perfMoved = false;
 let perfFrameCount = 0, perfDetectSum = 0, perfTotalSum = 0;
 let lastDetectTs = 0;
@@ -1007,6 +1007,7 @@ let landmarkerPromise = null;
 let activeDelegate = 'GPU';
 let makeLandmarkerFn = null;
 let gpuWatchCount = 0, gpuWatchSum = 0, gpuSwapStarted = false;
+let detectErrors = 0, recovering = false;
 let camInfo = '';
 let debugOverlay = false;
 try { debugOverlay = localStorage.getItem('air-control-debug') === '1'; } catch { }
@@ -1017,6 +1018,19 @@ window.addEventListener('keydown', (e) => {
     if (!debugOverlay && $('last')) $('last').textContent = '';
   }
 });
+
+// Detect software-rendered WebGL2 (e.g. SwiftShader / Microsoft Basic Render) so MediaPipe doesn't run "GPU" on CPU.
+function probeGL() {
+  try {
+    const c = document.createElement('canvas');
+    const gl = c.getContext('webgl2');
+    if (!gl) return { ok: false, renderer: 'no-webgl2' };
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const renderer = ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)) : 'unknown';
+    try { gl.getExtension('WEBGL_lose_context')?.loseContext(); } catch { }
+    return { ok: !/swiftshader|software|llvmpipe|basic render|microsoft basic/i.test(renderer), renderer };
+  } catch { return { ok: false, renderer: 'error' }; }
+}
 
 function withTimeout(promise, ms) {
   return Promise.race([
@@ -1050,15 +1064,18 @@ function ensureLandmarker() {
       minHandDetectionConfidence: 0.6, minHandPresenceConfidence: 0.6, minTrackingConfidence: 0.6,
     });
 
+    const glOk = isMacPlatform ? true : probeGL().ok;
     let cachedDelegate = null;
     try { cachedDelegate = localStorage.getItem(DELEGATE_KEY); } catch { }
-    let chosen = PERF_DELEGATE || (cachedDelegate === 'CPU' ? 'CPU' : 'GPU');
+    let chosen = PERF_DELEGATE || (!glOk || cachedDelegate === 'CPU' ? 'CPU' : 'GPU');
     const tM0 = PERF ? performance.now() : 0;
     if (chosen === 'GPU') {
+      const gpuP = makeLandmarkerFn('GPU');
       try {
-        landmarker = await withTimeout(makeLandmarkerFn('GPU'), GPU_TIMEOUT_MS);
+        landmarker = await withTimeout(gpuP, GPU_TIMEOUT_MS);
         try { localStorage.setItem(DELEGATE_KEY, 'GPU'); } catch { }
       } catch {
+        gpuP.then((lm) => { try { lm.close(); } catch { } }, () => { });
         chosen = 'CPU';
         landmarker = await makeLandmarkerFn('CPU');
         if (!PERF_DELEGATE) try { localStorage.setItem(DELEGATE_KEY, 'CPU'); } catch { }
@@ -1090,6 +1107,22 @@ async function maybeSwitchSlowGpuToCpu(avgMs) {
   } catch { }
 }
 
+async function recoverLandmarker() {
+  if (recovering || !makeLandmarkerFn) return;
+  recovering = true;
+  try {
+    const prev = landmarker;
+    const lm = await makeLandmarkerFn('CPU');
+    warmupLandmarker(lm);
+    landmarker = lm;
+    activeDelegate = 'CPU';
+    try { localStorage.setItem(DELEGATE_KEY, 'CPU'); } catch { }
+    try { prev?.close?.(); } catch { }
+    detectErrors = 0;
+  } catch { }
+  recovering = false;
+}
+
 // Kick off MediaPipe import/WASM/model init immediately while UI + camera spin up
 ensureLandmarker().catch(() => { });
 
@@ -1108,21 +1141,35 @@ function ensureTracker() {
           audio: false,
         });
       } else {
-        try {
-          stream = await navigator.mediaDevices.getUserMedia({
-            video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30, min: 15, max: 30 } },
-            audio: false,
-          });
-        } catch {
-          stream = await navigator.mediaDevices.getUserMedia({
-            video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } },
-            audio: false,
-          });
+        const winConstraints = [
+          { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30, min: 15, max: 30 } },
+          { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } },
+          { width: { ideal: 640 }, height: { ideal: 480 } },
+        ];
+        let lastCamErr;
+        for (const v of winConstraints) {
+          try { stream = await navigator.mediaDevices.getUserMedia({ video: v, audio: false }); break; }
+          catch (e) { lastCamErr = e; }
         }
+        if (!stream) throw lastCamErr;
+        // Avoid IR / depth / virtual cameras if a real RGB webcam is available (labels unlock after first open).
+        try {
+          const BAD_CAM = /\b(ir|infrared|depth)\b|virtual|\bobs\b|snap camera|manycam|droidcam|epoccam|iriun|nvidia broadcast|xsplit|streamlabs|\bcamo\b|\bndi\b|screen/i;
+          const curTrack = stream.getVideoTracks()[0];
+          if (curTrack && BAD_CAM.test(curTrack.label || '')) {
+            const devs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput');
+            const rgb = devs.find((d) => d.label && !BAD_CAM.test(d.label));
+            if (rgb) {
+              const s2 = await navigator.mediaDevices.getUserMedia({ video: { deviceId: { exact: rgb.deviceId }, width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } }, audio: false });
+              stream.getTracks().forEach((t) => t.stop());
+              stream = s2;
+            }
+          }
+        } catch { }
       }
       video.srcObject = stream;
       await video.play();
-      // Windows: start in continuous auto-exposure, clean up any elevated brightness from earlier build, then auto-tune if FPS < 16
+      // Windows: lock explicit <=33ms exposureTime + max hardware gain at init so AEP doesn't drop FPS to 8-16.
       if (!isMacPlatform) {
         try {
           winTrack = stream.getVideoTracks()[0];
@@ -1136,15 +1183,23 @@ function ensureTracker() {
               await winTrack.applyConstraints({ advanced: [{ brightness: snapCap(winCaps.brightness, (bMin + bMax) / 2) }] });
             }
           }
-          // Disable Auto Exposure Priority (AEP) immediately by switching to manual.
-          // AEP drops fps to 7.5–15fps in dim rooms; manual locks fps at 30fps
-          // while keeping whatever exposure value auto settled on (no explicit exposureTime set).
-          if (winCaps.exposureMode?.includes('manual')) {
+          if (winCaps.exposureMode?.includes('manual') && winCaps.exposureTime) {
             await tryWinConstraint({ exposureMode: 'manual' });
-            winCam.mode = 'manual';
-            winCam.expTarget = winTrack.getSettings?.().exposureTime ?? null;
+            const expTarget = snapCap(winCaps.exposureTime, 333);
+            await tryWinConstraint({ exposureTime: expTarget });
+            if (winCaps.exposureCompensation) {
+              await tryWinConstraint({ exposureCompensation: snapCap(winCaps.exposureCompensation, winCaps.exposureCompensation.max) });
+            }
+            const afterSt = winTrack.getSettings?.() || {};
+            if (afterSt.exposureMode === 'manual') {
+              winCam.mode = 'manual';
+              winCam.expTarget = afterSt.exposureTime ?? expTarget;
+            }
           } else if (winCaps.exposureMode?.includes('continuous')) {
             await tryWinConstraint({ exposureMode: 'continuous' });
+            if (winCaps.exposureCompensation) {
+              await tryWinConstraint({ exposureCompensation: snapCap(winCaps.exposureCompensation, winCaps.exposureCompensation.max) });
+            }
           }
         } catch { /* Driver doesn't expose exposureMode — skip silently */ }
       }
@@ -1196,7 +1251,7 @@ const winCam = {
   rawLuma: 128, p5: 10, p95: 200,
   scale: 1.0, black: 0, appliedScale: 1.0, appliedBlack: 0, liftActive: false,
   lut: null, mode: 'auto', expTarget: null, lowAutoSecs: 0,
-  tunedAt: 0, settledAt: 0, tunerBusy: false,
+  tunedAt: 0, settledAt: 0, tunerBusy: false, tunedFinal: false,
   tried720: false, switched720: false, lumaSeq: 0,
 };
 const winStats = { t0: performance.now(), frames: 0, detSum: 0, lowSecs: 0, shownHint: false };
@@ -1222,15 +1277,15 @@ function updateWinLift(mean, p5, p95) {
   // CSS brightness(N) multiplies all channels by N and clamps at 255; highlights
   // go white, not grey. The LUT mirrors the same multiplier for MediaPipe detection.
   let newFilter = '', newScale = 1.0;
-  if (mean < 55) {
-    newFilter = 'brightness(3.5) contrast(1.35)';
-    newScale = 3.5;
-  } else if (mean < 90) {
-    newFilter = 'brightness(2.5) contrast(1.2)';
-    newScale = 2.5;
-  } else if (mean < 135) {
-    newFilter = 'brightness(1.6) contrast(1.1)';
-    newScale = 1.6;
+  if (mean < 70) {
+    newFilter = 'brightness(4.0) contrast(1.4)';
+    newScale = 4.0;
+  } else if (mean < 110) {
+    newFilter = 'brightness(2.8) contrast(1.25)';
+    newScale = 2.8;
+  } else if (mean < 155) {
+    newFilter = 'brightness(1.8) contrast(1.12)';
+    newScale = 1.8;
   }
 
   if (video.style.filter !== newFilter) video.style.filter = newFilter;
@@ -1271,7 +1326,7 @@ function measureWinLuma() {
 }
 
 async function tuneWinCamera(fps, now) {
-  if (!winTrack || !winCaps || winCam.tunerBusy || winCam.mode !== 'auto') return;
+  if (!winTrack || !winCaps || winCam.tunerBusy || winCam.tunedFinal) return;
   if (now - winCam.settledAt < 1200 || now - winCam.tunedAt < 1800) return;
 
   if (fps >= 18) { winCam.lowAutoSecs = 0; return; }
@@ -1280,7 +1335,7 @@ async function tuneWinCamera(fps, now) {
   winCam.lowAutoSecs++;
   if (winCam.lowAutoSecs < 2) return;
 
-  // Step 1: briefly try 720p in continuous mode (some laptop cams use 30fps MJPG at 720p vs 7.5fps YUY2 at 480p)
+  // Step 1: briefly try 720p (some laptop cams use 30fps MJPG at 720p vs 7.5fps YUY2 at 480p)
   if (!winCam.tried720 && winCaps.width?.max >= 1280) {
     winCam.tried720 = true;
     winCam.lowAutoSecs = 0;
@@ -1298,7 +1353,8 @@ async function tuneWinCamera(fps, now) {
     return;
   }
 
-  // Step 2: revert to 640x480 if 720p didn't help, and lock manual 30fps shutter + hardware gain/ISO
+  // Step 2: revert to 640x480 if 720p didn't help, and lock manual 25ms shutter + hardware gain
+  winCam.tunedFinal = true;
   if (winCaps.exposureMode?.includes('manual') && winCaps.exposureTime) {
     winCam.tunerBusy = true;
     try {
@@ -1307,9 +1363,8 @@ async function tuneWinCamera(fps, now) {
         winCam.switched720 = false;
       }
       await tryWinConstraint({ exposureMode: 'manual' });
-      const exp = snapCap(winCaps.exposureTime, 333);
+      const exp = snapCap(winCaps.exposureTime, 250);
       await tryWinConstraint({ exposureTime: exp });
-      if (winCaps.iso) await tryWinConstraint({ iso: snapCap(winCaps.iso, winCaps.iso.max) });
       if (winCaps.exposureCompensation) {
         await tryWinConstraint({ exposureCompensation: snapCap(winCaps.exposureCompensation, winCaps.exposureCompensation.max) });
       }
@@ -1371,7 +1426,7 @@ function updateWinStats(detectDt, now) {
   if (activeDelegate === 'GPU' && !gpuSwapStarted && fps < 18 && avg > 34) {
     maybeSwitchSlowGpuToCpu(avg);
   }
-  winStats.lowSecs = (fps > 0 && fps < 15) ? winStats.lowSecs + 1 : 0;
+  winStats.lowSecs = (fps > 0 && fps < 18) ? winStats.lowSecs + 1 : 0;
   if (winStats.lowSecs >= 2 && !lowFpsMode) {
     lowFpsMode = true;
     applySettings();
@@ -1407,7 +1462,14 @@ function processFrame() {
     }
     const needTiming = !isMacPlatform || PERF || (activeDelegate === 'GPU' && !gpuSwapStarted && realFrameSeq < 10);
     const tD0 = needTiming ? performance.now() : 0;
-    const res = landmarker.detectForVideo(getDetectInput(), now);
+    let res;
+    try {
+      res = landmarker.detectForVideo(getDetectInput(), now);
+      detectErrors = 0;
+    } catch {
+      if (++detectErrors === 3) recoverLandmarker();
+      return;
+    }
     const tD1 = needTiming ? performance.now() : 0;
     const detectDt = needTiming ? (tD1 - tD0) : 0;
 
