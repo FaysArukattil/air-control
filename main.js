@@ -476,6 +476,13 @@ async function createWindow() {
   const hasArg = (re) => process.argv.some((a) => re.test(a));
   if (process.env.AIR_FAST === '1' || hasArg(/^(?:\?fast=1|--fast(?:=1)?)$/i) || hasArg(/^\?.*(?:^|&)fast=1(?:&|$)/i)) urlParams.push('fast=1');
   if (process.env.AIR_CONF === 'low' || hasArg(/^(?:\?conf=low|--conf=low)$/i) || hasArg(/^\?.*(?:^|&)conf=low(?:&|$)/i)) urlParams.push('conf=low');
+  if (process.env.AIR_HUD === '1' || hasArg(/^(?:\?hud=1|--hud(?:=1)?)$/i)) urlParams.push('hud=1');
+  for (const k of ['detect', 'enh', 'cam', 'mpconf', 'profile']) {
+    const envVal = process.env[`AIR_${k.toUpperCase()}`];
+    const argMatch = process.argv.find((a) => a.startsWith(`--${k}=`));
+    const val = envVal || (argMatch ? argMatch.slice(k.length + 3) : '');
+    if (val) urlParams.push(`${k}=${encodeURIComponent(val)}`);
+  }
   const urlQuery = urlParams.length ? `?${urlParams.join('&')}` : '';
   await win.loadURL(`http://127.0.0.1:${port}/renderer/index.html${urlQuery}`);
 

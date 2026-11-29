@@ -10,7 +10,7 @@ const msg = (text, err = false) => { $('msg').textContent = text; $('msg').class
 
 const bridge = window.air || { send() { }, setPinned() { }, setReelMode() { }, openExternal() { }, perf() { }, saveLog: async () => null, onInit() { } };
 const urlSearch = new URLSearchParams(location.search);
-const APP_VERSION = '1.0.47';
+const APP_VERSION = '1.0.48';
 const isMacPlatform = /mac/i.test(navigator.platform || navigator.userAgent || '');
 const WIN_QUALITY_MODE = !isMacPlatform && urlSearch.get('quality') === '1'; // opt-in; default=false → old pipeline runs
 const WIN_LOW_CONF = !isMacPlatform && urlSearch.get('conf') === 'low'; // low-conf mode (only relevant when ?quality=1)
@@ -999,19 +999,37 @@ bridge.onKnobFailed?.((d) => {
   pushTimeline(`knob-failed: ${d && d.target}`);
 });
 
+function getActiveProfileName() {
+  if (abState.profile) return abState.profile;
+  return isMacPlatform ? 'mac' : 'win';
+}
+
+function getProfileOpts(prof) {
+  return prof === 'win' ? WIN_TUNING : {};
+}
+
 function makeEngine() {
+  const prof = getActiveProfileName();
+  const profOpts = getProfileOpts(prof);
   engine = new GestureEngine((ev) => {
     if (PERF && ev.type === 'move' && !perfMoved) { perfMoved = true; rPerf('first cursor move'); }
     if (ev.type !== 'move') frameEvents.push(ev);
+    if (typeof selfTest !== 'undefined' && selfTest.active && selfTest.phase === 'capture') {
+      selfTest.events.push(ev);
+    }
     if (activeView === 'practice') {
       handlePracticeEvent(ev);
     } else if (activeView === 'live' || activeView === 'gestures') {
       if (ev.type === 'knob' && ((ev.target === 'volume' && !SETTINGS.soundGesture) || (ev.target === 'brightness' && !SETTINGS.brightnessGesture))) return;
       bridge.send(ev);
     }
-  }, screenSize, isMacPlatform ? {} : WIN_TUNING);   // webcams on Windows are noisier: thumb gestures use the tolerant profile
+  }, screenSize, profOpts);   // webcams on Windows are noisier: thumb gestures use the tolerant profile
+  engine.debug = !!(debugOverlay || (typeof selfTest !== 'undefined' && selfTest.active));
   applySettings();
   if (activeView === 'practice') engine.configure({ volumeEnabled: true, brightnessEnabled: true });
+  const proof = `profile-proof: isMacPlatform=${isMacPlatform} | platform=${navigator.platform} | WIN_TUNING=${prof === 'win' ? 'YES' : 'NO'} | reelExtend=${engine.o.reelExtend} reelCurl=${engine.o.reelCurl} shapeSmoothMs=${engine.o.shapeSmoothMs} thumbSmoothMs=${engine.o.thumbSmoothMs} volFistEnter=${engine.o.volFistEnter}`;
+  pushTimeline(proof);
+  console.info('[air-control]', proof, { userAgent: navigator.userAgent, effectiveOpts: { ...engine.o } });
 }
 
 bridge.onInit((d) => {
@@ -1035,8 +1053,23 @@ let makeLandmarkerFn = null;
 let gpuWatchCount = 0, gpuWatchSum = 0, gpuSwapStarted = false;
 let detectErrors = 0, recovering = false;
 let camInfo = '';
-let debugOverlay = false;
-try { debugOverlay = localStorage.getItem('air-control-debug') === '1'; } catch { }
+let debugOverlay = urlSearch.get('hud') === '1';
+const abState = {
+  delegate: PERF_DELEGATE || null,                          // 'GPU' | 'CPU' | null
+  detect: urlSearch.get('detect') || null,                  // 'raw' | '640' | '480' | null
+  enh: urlSearch.get('enh') || null,                        // 'on' | 'off' | null
+  cam: urlSearch.get('cam') || null,                        // '640x480' | '960x720' | '1280x720' | null
+  mpconf: urlSearch.get('mpconf') || null,                  // '0.5' | 'low' | null
+  profile: urlSearch.get('profile') || null,                // 'win' | 'mac' | null
+};
+const noHandWindow = [];
+const hudFrameRing = [];
+let hudFrameSeq = 0;
+let lastHudSnapshotText = '';
+let lastDetectDtMs = 0;
+let lastSanityAnomalies = [];
+let prevSanityLm = null;
+let abBusy = false;
 const APP_T0 = performance.now();
 const timelineLogs = [];
 function pushTimeline(line) {
@@ -1050,14 +1083,26 @@ function pushTimeline(line) {
   }
 }
 
-/** Copy full camera & performance diagnostic JSON to clipboard (shared by Ctrl+Shift+C and Copy Logs button). */
+/** Copy full diagnostic snapshot (HUD + 5s per-frame ring + engine.o + camera/perf JSON) to clipboard. */
 async function copyDiagnostics(btnEl = null) {
   try {
+    const prof = getActiveProfileName();
     const diag = {
       timestamp: new Date().toISOString(),
-      platform: navigator.platform,
-      userAgent: navigator.userAgent,
+      version: APP_VERSION,
+      profileProof: {
+        isMacPlatform,
+        platform: navigator.platform,
+        userAgent: navigator.userAgent,
+        activeProfile: prof,
+        winTuningApplied: prof === 'win',
+      },
+      abSwitchboard: { ...abState, effectiveDelegate: activeDelegate },
+      effectiveEngineOpts: engine ? { ...engine.o } : null,
       ...(window.__air || { note: 'Tracking not started yet' }),
+      hudSnapshot: lastHudSnapshotText || null,
+      selfTestSummary: typeof formatSelfTestSummary === 'function' ? formatSelfTestSummary() : null,
+      last5sFramesEvery3rd: hudFrameRing.slice(),
       timeline: timelineLogs.slice(),
     };
     const json = JSON.stringify(diag, null, 2);
@@ -1081,7 +1126,7 @@ async function copyDiagnostics(btnEl = null) {
     }
     if (copied) {
       const el = $('last');
-      if (el) { const prev = el.textContent; el.textContent = 'Logs copied to clipboard!'; setTimeout(() => { if (el.textContent === 'Logs copied to clipboard!') el.textContent = prev; }, 3000); }
+      if (el) { const prev = el.textContent; el.textContent = 'Logs + HUD snapshot copied!'; setTimeout(() => { if (el.textContent === 'Logs + HUD snapshot copied!') el.textContent = prev; }, 3000); }
       if (btnEl) { const orig = btnEl.textContent; btnEl.textContent = 'Copied!'; setTimeout(() => { btnEl.textContent = orig; }, 2000); }
     } else {
       console.log('[air-control diagnostics]', json);
@@ -1100,14 +1145,108 @@ const toggleLogPanel = (force) => {
 $('toggle-logs')?.addEventListener('click', () => toggleLogPanel());
 $('hide-logs')?.addEventListener('click', () => toggleLogPanel(false));
 
+function syncDebugUiVisibility() {
+  const hudEl = $('debug-hud');
+  const sanEl = $('sanity-overlay');
+  if (hudEl) hudEl.hidden = !debugOverlay;
+  if (sanEl) sanEl.hidden = !debugOverlay;
+  if (engine) engine.debug = !!(debugOverlay || (typeof selfTest !== 'undefined' && selfTest.active));
+  if (!debugOverlay) {
+    prevSanityLm = null;
+    if ($('last')) $('last').textContent = '';
+  }
+}
+
+async function rebuildLandmarkerWithAb() {
+  if (abBusy || !makeLandmarkerFn) return;
+  abBusy = true;
+  try {
+    const targetDel = abState.delegate || activeDelegate;
+    const prev = landmarker;
+    const lm = await makeLandmarkerFn(targetDel);
+    warmupLandmarker(lm);
+    landmarker = lm;
+    activeDelegate = targetDel;
+    try { prev?.close?.(); } catch { }
+    pushTimeline(`ab-switch: delegate=${activeDelegate} mpconf=${abState.mpconf || 'default'}`);
+  } catch (e) {
+    pushTimeline(`ab-switch-err: ${e.message}`);
+  }
+  abBusy = false;
+}
+
+async function switchCameraResolution(w, h) {
+  if (abBusy || !video.srcObject) return;
+  abBusy = true;
+  try {
+    const curTrack = video.srcObject.getVideoTracks()[0];
+    const devId = curTrack?.getSettings?.().deviceId;
+    const constraints = devId
+      ? { deviceId: { exact: devId }, width: { ideal: w }, height: { ideal: h }, frameRate: { ideal: 30 } }
+      : { width: { ideal: w }, height: { ideal: h }, frameRate: { ideal: 30 } };
+    const s2 = await navigator.mediaDevices.getUserMedia({ video: constraints, audio: false });
+    video.srcObject.getTracks().forEach((t) => t.stop());
+    video.srcObject = s2;
+    await video.play();
+    winTrack = s2.getVideoTracks()[0];
+    const st = winTrack.getSettings?.() || {};
+    camInfo = `${st.width || 0}x${st.height || 0}@${Math.round(st.frameRate || 0)}`;
+    if (!isMacPlatform) winCaps = winTrack.getCapabilities?.() || {};
+    pushTimeline(`ab-cam: requested ${w}x${h} -> got ${camInfo}`);
+  } catch (e) {
+    pushTimeline(`ab-cam-err: ${e.message}`);
+  }
+  abBusy = false;
+}
+
+function applyAbProfileLive() {
+  if (!engine) return;
+  const prof = getActiveProfileName();
+  const base = { ...DEFAULTS, ...getProfileOpts(prof) };
+  Object.assign(engine.o, base);
+  applySettings();
+  pushTimeline(`ab-profile: ${prof} (WIN_TUNING=${prof === 'win' ? 'YES' : 'NO'})`);
+}
+
 window.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'd') {
+    e.preventDefault();
     debugOverlay = !debugOverlay;
-    try { localStorage.setItem('air-control-debug', debugOverlay ? '1' : '0'); } catch { }
-    if (!debugOverlay && $('last')) $('last').textContent = '';
-  }
-  if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'c') {
+    syncDebugUiVisibility();
+  } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 't') {
+    e.preventDefault();
+    if (typeof toggleSelfTest === 'function') toggleSelfTest();
+  } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'c') {
+    e.preventDefault();
     copyDiagnostics();
+  } else if (debugOverlay && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    if (e.key === '1') {
+      abState.delegate = (abState.delegate || activeDelegate) === 'GPU' ? 'CPU' : 'GPU';
+      rebuildLandmarkerWithAb();
+    } else if (e.key === '2') {
+      const order = ['raw', '640', '480'];
+      const cur = abState.detect || 'raw';
+      abState.detect = order[(order.indexOf(cur) + 1) % order.length];
+      pushTimeline(`ab-detect: ${abState.detect}`);
+    } else if (e.key === '3') {
+      const cur = abState.enh || (winEnhancer?.active ? 'on' : 'off');
+      abState.enh = cur === 'on' ? 'off' : 'on';
+      pushTimeline(`ab-enh: ${abState.enh}`);
+    } else if (e.key === '4') {
+      const order = ['640x480', '960x720', '1280x720'];
+      const cur = abState.cam || '640x480';
+      const next = order[(order.indexOf(cur) + 1) % order.length];
+      abState.cam = next;
+      const [w, h] = next.split('x').map(Number);
+      switchCameraResolution(w, h);
+    } else if (e.key === '5') {
+      abState.mpconf = abState.mpconf === '0.5' ? 'low' : '0.5';
+      rebuildLandmarkerWithAb();
+    } else if (e.key === '6') {
+      const cur = getActiveProfileName();
+      abState.profile = cur === 'win' ? 'mac' : 'win';
+      applyAbProfileLive();
+    }
   }
 });
 
@@ -1150,16 +1289,23 @@ function ensureLandmarker() {
     const vision = await import('/node_modules/@mediapipe/tasks-vision/vision_bundle.mjs');
     const fileset = await vision.FilesetResolver.forVisionTasks('/node_modules/@mediapipe/tasks-vision/wasm');
     if (PERF) rPerf('wasm fileset resolved', `dt=${Math.round(performance.now() - tW0)}ms`);
-    const mpConf = isMacPlatform
-      ? { det: 0.6, pres: 0.6, track: 0.6 }
-      : (WIN_QUALITY_MODE && !WIN_LOW_CONF)
-        ? { det: 0.5, pres: 0.5, track: 0.5 }
-        : { det: 0.30, pres: 0.22, track: 0.22 };
-    makeLandmarkerFn = (delegate) => vision.HandLandmarker.createFromOptions(fileset, {
-      baseOptions: { modelAssetPath: '/models/hand_landmarker.task', delegate },
-      runningMode: 'VIDEO', numHands: 1,
-      minHandDetectionConfidence: mpConf.det, minHandPresenceConfidence: mpConf.pres, minTrackingConfidence: mpConf.track,
-    });
+    const getMpConf = () => {
+      if (abState.mpconf === '0.5') return { det: 0.5, pres: 0.5, track: 0.5 };
+      if (abState.mpconf === 'low') return { det: 0.30, pres: 0.22, track: 0.22 };
+      return isMacPlatform
+        ? { det: 0.6, pres: 0.6, track: 0.6 }
+        : (WIN_QUALITY_MODE && !WIN_LOW_CONF)
+          ? { det: 0.5, pres: 0.5, track: 0.5 }
+          : { det: 0.30, pres: 0.22, track: 0.22 };
+    };
+    makeLandmarkerFn = (delegate) => {
+      const mpConf = getMpConf();
+      return vision.HandLandmarker.createFromOptions(fileset, {
+        baseOptions: { modelAssetPath: '/models/hand_landmarker.task', delegate },
+        runningMode: 'VIDEO', numHands: 1,
+        minHandDetectionConfidence: mpConf.det, minHandPresenceConfidence: mpConf.pres, minTrackingConfidence: mpConf.track,
+      });
+    };
 
     const glOk = isMacPlatform ? true : probeGL().ok;
     let cachedDelegate = null;
@@ -1253,7 +1399,10 @@ function ensureTracker() {
         } catch { }
       } else {
         // Quality mode mirrors macOS: request highest resolution first with NO min frame rate cap.
-        const winConstraints = WIN_QUALITY_MODE
+        const abCamParts = abState.cam ? abState.cam.split('x').map(Number) : null;
+        const winConstraints = (abCamParts && abCamParts.length === 2 && abCamParts[0] > 0)
+          ? [{ width: { ideal: abCamParts[0] }, height: { ideal: abCamParts[1] }, frameRate: { ideal: 30 } }, true]
+          : WIN_QUALITY_MODE
           ? [
               { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
               { width: { ideal: 960 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
@@ -1711,6 +1860,33 @@ async function tuneWinCamera(fps, now) {
 }
 
 function getDetectInput() {
+  if (abState.detect || abState.enh) {
+    const vw = video.videoWidth, vh = video.videoHeight;
+    if (!vw || !vh) return video;
+    let src = video;
+    if (abState.enh === 'on' && winEnhancer?.ok) {
+      const enh = winEnhancer.process(video, winCam.p5, winCam.p95, winCam.rawLuma);
+      if (enh) { src = enh; if (winPreview) winPreview.hidden = false; }
+    } else if (abState.enh === 'off' && winEnhancer?.active) {
+      winEnhancer.reset();
+      if (winPreview && !winPreview.hidden) winPreview.hidden = true;
+    }
+    const targetW = abState.detect === '640' ? 640 : abState.detect === '480' ? 480 : 0;
+    if (targetW && vw > targetW) {
+      const w = targetW, h = Math.max(1, Math.round(w * (vh / vw)));
+      if (detectCanvas.width !== w || detectCanvas.height !== h) { detectCanvas.width = w; detectCanvas.height = h; }
+      detectCtx.drawImage(src, 0, 0, w, h);
+      winCam.detectInput = `${w}x${h}`;
+      return activeDelegate === 'CPU' ? detectCtx.getImageData(0, 0, w, h) : detectCanvas;
+    }
+    winCam.detectInput = `${vw}x${vh}`;
+    if (activeDelegate === 'CPU' && src !== video) {
+      if (detectCanvas.width !== vw || detectCanvas.height !== vh) { detectCanvas.width = vw; detectCanvas.height = vh; }
+      detectCtx.drawImage(src, 0, 0, vw, vh);
+      return detectCtx.getImageData(0, 0, vw, vh);
+    }
+    return src;
+  }
   if (isMacPlatform) {
     // GPU delegate: hand the video element straight to MediaPipe (zero copy). The CPU fallback would have to read back
     // every pixel of the now larger frame, so shrink it first.
@@ -1890,7 +2066,7 @@ function processFrame() {
       const freq = (now - winCam.tunedAt < 1500 || winCam.lumaSeq < 10) ? 3 : 8;
       if ((winCam.lumaSeq++ % freq) === 0) measureWinLuma();
     }
-    const needTiming = !isMacPlatform || PERF || (activeDelegate === 'GPU' && !gpuSwapStarted && realFrameSeq < 10);
+    const needTiming = !isMacPlatform || PERF || debugOverlay || (activeDelegate === 'GPU' && !gpuSwapStarted && realFrameSeq < 10);
     const tD0 = needTiming ? performance.now() : 0;
     let res;
     try {
@@ -1902,6 +2078,7 @@ function processFrame() {
     }
     const tD1 = needTiming ? performance.now() : 0;
     const detectDt = needTiming ? (tD1 - tD0) : 0;
+    if (debugOverlay) lastDetectDtMs = detectDt;
 
     if (!WIN_QUALITY_MODE && activeDelegate === 'GPU' && !gpuSwapStarted) {
       if (realFrameSeq >= 2 && realFrameSeq < 10) {
@@ -1944,6 +2121,7 @@ function processFrame() {
     const kt = frameEvents.find((e) => e.type === 'knobTarget');
     if (kt) $('last').textContent = 'Active: ' + kt.target;
     draw(lm, info);
+    if (selfTest.active) stepSelfTest(lm, info, now);
     if (!isMacPlatform) updateWinStats(detectDt, performance.now());
     if (PERF) {
       const tEnd = performance.now();
@@ -2111,6 +2289,10 @@ function draw(lm, info) {
     else if (chId === 'reels') updateReelPoseLive(info);
   } else if (activeView === 'live') {
     drawLandmarksOn(canvas, ctx, lm, color, info, false);
+    if (debugOverlay) {
+      drawSanityOverlay(lm, info);
+      updateDebugHud(lm, info);
+    }
     if (label !== lastModeLabel) { lastModeLabel = label; $('mode').textContent = label; }
     if (color !== lastModeColor) {
       lastModeColor = color;
@@ -2121,3 +2303,395 @@ function draw(lm, info) {
 }
 
 start();
+
+// ---------- Live Debug HUD, Landmark Sanity Check & Self-Test (Ctrl+Shift+D / Ctrl+Shift+T / Ctrl+Shift+C) ----------
+const escHtml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const chkHtml = (label, ok, val, thr) =>
+  `<span class="${ok ? 'ok' : 'bad'}">${ok ? '✓' : '✗'} ${escHtml(label)}(${val}${thr !== undefined ? '/' + thr : ''})</span>`;
+
+function checkLandmarkSanity(lm, dbg) {
+  const anomalies = [];
+  const badIndices = new Set();
+  if (!lm) { prevSanityLm = null; return { anomalies, badIndices }; }
+  const hs = dbg?.hs || Math.max(Math.hypot(lm[0].x - lm[9].x, lm[0].y - lm[9].y), 1e-4);
+  const asp = dbg?.aspect || (video.videoWidth && video.videoHeight ? video.videoWidth / video.videoHeight : 4 / 3);
+  const d2 = (a, b) => Math.hypot((a.x - b.x) * asp, a.y - b.y);
+  const palm = {
+    x: lm[0].x * 0.2 + lm[5].x * 0.2 + lm[9].x * 0.25 + lm[13].x * 0.2 + lm[17].x * 0.15,
+    y: lm[0].y * 0.2 + lm[5].y * 0.2 + lm[9].y * 0.25 + lm[13].y * 0.2 + lm[17].y * 0.15,
+  };
+  if (d2(lm[4], palm) < 0.25 * hs || d2(lm[4], lm[0]) < 0.35 * hs) {
+    anomalies.push('THUMB_IN_PALM(4)');
+    badIndices.add(4);
+  }
+  const tips = [[8, dbg?.ri], [12, dbg?.rm], [16, dbg?.rr], [20, dbg?.rp]];
+  for (const [idx, ratio] of tips) {
+    if (ratio && ratio > 1.3 && d2(lm[idx], palm) < 0.5 * hs) {
+      anomalies.push(`TIP_IN_PALM(${idx})`);
+      badIndices.add(idx);
+    }
+  }
+  if (prevSanityLm) {
+    let maxJump = 0, jumpIdx = -1;
+    for (let i = 0; i < 21; i++) {
+      const j = Math.hypot(lm[i].x - prevSanityLm[i].x, lm[i].y - prevSanityLm[i].y);
+      if (j > 0.1) { badIndices.add(i); if (j > maxJump) { maxJump = j; jumpIdx = i; } }
+    }
+    if (jumpIdx >= 0) anomalies.push(`JUMP>0.1(#${jumpIdx}:${maxJump.toFixed(2)})`);
+  }
+  let minZ = Infinity, maxZ = -Infinity;
+  for (let i = 0; i < 21; i++) {
+    const z = lm[i].z || 0;
+    if (z < minZ) minZ = z;
+    if (z > maxZ) maxZ = z;
+  }
+  if (maxZ - minZ > 0.6) anomalies.push(`Z_RANGE_LARGE(${(maxZ - minZ).toFixed(2)})`);
+  prevSanityLm = lm.map((p) => ({ x: p.x, y: p.y, z: p.z || 0 }));
+  return { anomalies, badIndices };
+}
+
+function drawSanityOverlay(lm, info) {
+  const sanCanvas = $('sanity-overlay');
+  if (!sanCanvas) return;
+  sanCanvas.hidden = !debugOverlay;
+  if (!debugOverlay) return;
+  const vw = video.videoWidth, vh = video.videoHeight;
+  if (!vw || !vh) return;
+  const sc = Math.min(1, 1280 / vw);
+  const cw = Math.round(vw * sc), ch = Math.round(vh * sc);
+  if (sanCanvas.width !== cw || sanCanvas.height !== ch) { sanCanvas.width = cw; sanCanvas.height = ch; }
+  const sctx = sanCanvas.getContext('2d');
+  sctx.clearRect(0, 0, cw, ch);
+  const { anomalies, badIndices } = checkLandmarkSanity(lm, info?.dbg);
+  lastSanityAnomalies = anomalies;
+  if (!lm) return;
+
+  const k = cw / 640;
+  sctx.font = `bold ${Math.round(11 * k)}px ui-monospace, monospace`;
+  sctx.textAlign = 'center';
+  sctx.textBaseline = 'middle';
+  for (let i = 0; i < 21; i++) {
+    const px = lm[i].x * cw, py = lm[i].y * ch;
+    const isBad = badIndices.has(i);
+    sctx.beginPath();
+    sctx.arc(px, py, (isBad ? 8 : 5) * k, 0, 7);
+    sctx.fillStyle = isBad ? 'rgba(239,68,68,0.85)' : 'rgba(17,24,39,0.75)';
+    sctx.fill();
+    // Un-mirror text horizontally because #sanity-overlay has transform: scaleX(-1)
+    sctx.save();
+    sctx.translate(px, py);
+    sctx.scale(-1, 1);
+    sctx.fillStyle = isBad ? '#fff' : '#fde047';
+    sctx.fillText(String(i), 0, 0);
+    sctx.restore();
+  }
+}
+
+function computeBlockedBy(d) {
+  if (!d) return { v: 'no hand', rock: 'no hand', vol: 'no hand', shaka: 'no hand' };
+  const pinStr = d.pinched ? `pinched=true(kind=${d.kind})` : null;
+  const tpStr = d.thumbPose ? `thumbPose=true(${d.tpTarget})` : null;
+
+  const vFail = [];
+  if (pinStr) vFail.push(pinStr);
+  if (tpStr) vFail.push(tpStr);
+  if (d.reel) {
+    if (!d.reel.vRi) vFail.push(`ri=${d.ri.toFixed(2)}<=${d.reel.extN}`);
+    if (!d.reel.vRm) vFail.push(`rm=${d.rm.toFixed(2)}<=${d.reel.extN}`);
+    if (!d.reel.vRr) vFail.push(`rr=${d.rr.toFixed(2)}>=${d.reel.curlN}`);
+    if (!d.reel.vRp) vFail.push(`rp=${d.rp.toFixed(2)}>=${d.reel.curlN}`);
+    if (!d.reel.vThumbOk) vFail.push(`min(dI,dM)=${d.reel.vThumbMin.toFixed(2)}<=${d.reel.thN}`);
+  }
+
+  const rFail = [];
+  if (pinStr) rFail.push(pinStr);
+  if (tpStr) rFail.push(tpStr);
+  if (d.reel) {
+    if (!d.reel.rRi) rFail.push(`ri=${d.ri.toFixed(2)}<=${d.reel.extP}`);
+    if (!d.reel.rRp) rFail.push(`rp=${d.rp.toFixed(2)}<=${d.reel.extP}`);
+    if (!d.reel.rRm) rFail.push(`rm=${d.rm.toFixed(2)}>=${d.reel.curlP}`);
+    if (!d.reel.rRr) rFail.push(`rr=${d.rr.toFixed(2)}>=${d.reel.curlP}`);
+    if (!d.reel.rThumbOk) rFail.push(`min(dI,dP)=${d.reel.rThumbMin.toFixed(2)}<=${d.reel.thP}`);
+  }
+
+  const volFail = [];
+  if (pinStr) volFail.push(pinStr);
+  if (d.thumb) {
+    const t = d.thumb;
+    if (t.shakaShape) volFail.push('shakaShape=true');
+    if (!t.fistShape) volFail.push(`fistShape=false(r=${d.ri.toFixed(2)},${d.rm.toFixed(2)},${d.rr.toFixed(2)},${d.rp.toFixed(2)} vs ${t.vfThr})`);
+    if (!d.volArmed) volFail.push('volArmed=false');
+    if (!t.volExtOk) volFail.push(`ext=${t.thumbExt.toFixed(2)}<=${t.volExtThr}`);
+    if (!t.volStOk) volFail.push(`straight=${t.thumbStraight.toFixed(2)}<=${t.volStThr}`);
+    if (!t.volLenOk) volFail.push(`len=${t.tlenR.toFixed(2)}<=${t.volLenThr}`);
+    if (!t.volTiltOk) volFail.push(`tilt=${t.tilt.toFixed(2)}(raw=${t.rawTilt.toFixed(2)}) vs ${t.volTiltThr}`);
+  }
+
+  const shFail = [];
+  if (pinStr) shFail.push(pinStr);
+  if (d.thumb) {
+    const t = d.thumb;
+    if (!t.shRiOk) shFail.push(`ri=${d.ri.toFixed(2)}>=${t.sCurl}`);
+    if (!t.shRmOk) shFail.push(`rm=${d.rm.toFixed(2)}>=${t.sCurl}`);
+    if (!t.shRrOk) shFail.push(`rr=${d.rr.toFixed(2)}>=${t.sCurl}`);
+    if (!t.shRpOk) shFail.push(`rp=${d.rp.toFixed(2)}<=${t.sExt}`);
+    if (!t.shExtOk) shFail.push(`ext=${t.thumbExt.toFixed(2)}<=${t.shExtThr}`);
+    if (!t.shStOk) shFail.push(`straight=${t.thumbStraight.toFixed(2)}<=${t.shStThr}`);
+    if (!t.shLenOk) shFail.push(`len=${t.tlenR.toFixed(2)}<=0.22`);
+    if (!t.shTiltOk) shFail.push(`tilt=${t.tilt.toFixed(2)} vs ${t.shTiltThr}`);
+  }
+
+  return {
+    v: vFail.length ? vFail.join(', ') : 'NONE (PASS)',
+    rock: rFail.length ? rFail.join(', ') : 'NONE (PASS)',
+    vol: volFail.length ? volFail.join(', ') : 'NONE (PASS)',
+    shaka: shFail.length ? shFail.join(', ') : 'NONE (PASS)',
+  };
+}
+
+function updateDebugHud(lm, info) {
+  const hudEl = $('debug-hud');
+  if (!hudEl) return;
+  hudEl.hidden = !debugOverlay;
+  if (!debugOverlay) return;
+
+  noHandWindow.push(!lm);
+  if (noHandWindow.length > 60) noHandWindow.shift();
+  const noHandPct = Math.round((noHandWindow.filter(Boolean).length / noHandWindow.length) * 100);
+
+  const d = info?.dbg || null;
+  const o = engine?.o || {};
+  const prof = getActiveProfileName();
+  const camActual = video.videoWidth ? `${video.videoWidth}x${video.videoHeight}@${winCam.camFps || '?'}` : (camInfo || '-');
+  const detectIn = winCam.detectInput || (video.videoWidth ? `${video.videoWidth}x${video.videoHeight}` : '-');
+  const asp = video.videoWidth && video.videoHeight ? (video.videoWidth / video.videoHeight).toFixed(3) : '-';
+
+  // Record every 3rd frame for last 5 seconds (for Ctrl+Shift+C)
+  if ((hudFrameSeq++ % 3) === 0) {
+    const nowMs = performance.now();
+    hudFrameRing.push({
+      t: Math.round(nowMs - APP_T0),
+      present: !!lm,
+      mode: info.mode,
+      hs: d ? +d.hs.toFixed(3) : null,
+      r: d ? [+d.ri.toFixed(2), +d.rm.toFixed(2), +d.rr.toFixed(2), +d.rp.toFixed(2)] : null,
+      d: d ? [+d.dI.toFixed(2), +d.dM.toFixed(2), +d.dR.toFixed(2), +d.dP.toFixed(2)] : null,
+      th: d?.thumb ? { ext: +d.thumb.thumbExt.toFixed(2), st: +d.thumb.thumbStraight.toFixed(2), tilt: +d.thumb.tilt.toFixed(2), len: +d.thumb.tlenR.toFixed(2), fist: d.thumb.fistShape, shaka: d.thumb.shakaShape, armed: d.volArmed } : null,
+      pinched: d ? d.pinched : null,
+      kind: d ? d.kind : null,
+      anomalies: lastSanityAnomalies.length ? lastSanityAnomalies.slice() : undefined,
+    });
+    const cutoff = nowMs - APP_T0 - 5000;
+    while (hudFrameRing.length && hudFrameRing[0].t < cutoff) hudFrameRing.shift();
+  }
+
+  const blk = computeBlockedBy(d);
+  const f = (n, p = 2) => (typeof n === 'number' ? n.toFixed(p) : '-');
+  const abLine = `[1]del:${abState.delegate || activeDelegate} [2]in:${abState.detect || 'default'} [3]enh:${abState.enh || (winEnhancer?.active ? 'on' : 'off')} [4]cam:${abState.cam || 'default'} [5]conf:${abState.mpconf || 'default'} [6]prof:${prof}`;
+
+  const lines = [];
+  lines.push(`<span class="hd">AIR CONTROL HUD v${APP_VERSION}</span>  (Ctrl+Shift+D:hide · Ctrl+Shift+T:self-test · Ctrl+Shift+C:copy)`);
+  lines.push(`<span class="dim">A/B [1-6]:</span> ${escHtml(abLine)}`);
+  lines.push(`<span class="dim">PROFILE:</span> isMac=${isMacPlatform} | plat=${escHtml(navigator.platform)} | WIN_TUNING=${prof === 'win' ? 'YES' : 'NO'} | mode=${escHtml(info.mode)}`);
+  lines.push(`<span class="dim">HAND:</span> ${lm ? '<span class="ok">PRESENT(21)</span>' : '<span class="bad">NULL</span>'} (noHand60=${noHandPct}%) | hs=${d ? f(d.hs, 3) : '-'} asp=${asp} | cam=${camActual} | ${activeDelegate} in=${detectIn} ${lastDetectDtMs.toFixed(1)}ms`);
+
+  if (d) {
+    lines.push(`<span class="dim">RATIOS:</span> ri=${f(d.ri)} rm=${f(d.rm)} rr=${f(d.rr)} rp=${f(d.rp)} | <span class="dim">PINCH:</span> dI=${f(d.dI)} dM=${f(d.dM)} dR=${f(d.dR)} dP=${f(d.dP)}`);
+    if (d.thumb) {
+      lines.push(`<span class="dim">THUMB:</span> ext=${f(d.thumb.thumbExt)} st=${f(d.thumb.thumbStraight)} tilt=${f(d.thumb.tilt)}(raw=${f(d.thumb.rawTilt)}) len=${f(d.thumb.tlenR)}`);
+    }
+    lines.push(`<span class="dim">FLAGS:</span> pinched=<span class="${d.pinched ? 'warn' : 'ok'}">${d.pinched}</span> kind=${d.kind || '-'} cand=${d.candKind || '-'} | fist=${d.fist}(${d.fistFrames}) | tp=${d.tpKey}(${d.tpTarget || '-'}/${d.tpDir}) | reel=${d.reelKind || '-'} | volArmed=${d.volArmed}`);
+
+    if (d.reel) {
+      const rl = d.reel;
+      lines.push(`<span class="hd">V(next):</span>  ${chkHtml('ri>e', rl.vRi, f(d.ri), rl.extN)} ${chkHtml('rm>e', rl.vRm, f(d.rm), rl.extN)} ${chkHtml('rr<c', rl.vRr, f(d.rr), rl.curlN)} ${chkHtml('rp<c', rl.vRp, f(d.rp), rl.curlN)} ${chkHtml('th>m', rl.vThumbOk, f(rl.vThumbMin), rl.thN)} ${chkHtml('!pin', !d.pinched, !d.pinched)} ${chkHtml('!tp', !d.thumbPose, !d.thumbPose)}`);
+      lines.push(`<span class="hd">ROCK(prv):</span> ${chkHtml('ri>e', rl.rRi, f(d.ri), rl.extP)} ${chkHtml('rp>e', rl.rRp, f(d.rp), rl.extP)} ${chkHtml('rm<c', rl.rRm, f(d.rm), rl.curlP)} ${chkHtml('rr<c', rl.rRr, f(d.rr), rl.curlP)} ${chkHtml('th>m', rl.rThumbOk, f(rl.rThumbMin), rl.thP)} ${chkHtml('!pin', !d.pinched, !d.pinched)} ${chkHtml('!tp', !d.thumbPose, !d.thumbPose)}`);
+    }
+    if (d.thumb) {
+      const t = d.thumb;
+      lines.push(`<span class="hd">VOLUME:</span>   ${chkHtml('fist', t.fistShape, t.fistShape, t.vfThr)} ${chkHtml('arm', d.volArmed, d.volArmed)} ${chkHtml('ext', t.volExtOk, f(t.thumbExt), t.volExtThr)} ${chkHtml('str', t.volStOk, f(t.thumbStraight), t.volStThr)} ${chkHtml('len', t.volLenOk, f(t.tlenR), t.volLenThr)} ${chkHtml('tilt', t.volTiltOk, f(t.tilt), t.volTiltThr)} ${chkHtml('!sha', !t.shakaShape, !t.shakaShape)} ${chkHtml('!pin', !d.pinched, !d.pinched)}`);
+      lines.push(`<span class="hd">SHAKA:</span>    ${chkHtml('ri<c', t.shRiOk, f(d.ri), t.sCurl)} ${chkHtml('rm<c', t.shRmOk, f(d.rm), t.sCurl)} ${chkHtml('rr<c', t.shRrOk, f(d.rr), t.sCurl)} ${chkHtml('rp>e', t.shRpOk, f(d.rp), t.sExt)} ${chkHtml('ext', t.shExtOk, f(t.thumbExt), t.shExtThr)} ${chkHtml('str', t.shStOk, f(t.thumbStraight), t.shStThr)} ${chkHtml('len', t.shLenOk, f(t.tlenR), 0.22)} ${chkHtml('tilt', t.shTiltOk, f(t.tilt), t.shTiltThr)}`);
+    }
+  }
+  lines.push(`<span class="warn">BLOCKED BY:</span> V:[${escHtml(blk.v)}] | ROCK:[${escHtml(blk.rock)}] | VOL:[${escHtml(blk.vol)}] | SHAKA:[${escHtml(blk.shaka)}]`);
+  lines.push(`<span class="dim">SANITY:</span> ${lastSanityAnomalies.length ? `<span class="bad">${escHtml(lastSanityAnomalies.join(', '))}</span>` : '<span class="ok">OK</span>'}`);
+  lines.push(`<span class="dim">OPTS(this.o):</span> reelExt=${o.reelExtend} reelCurl=${o.reelCurl} thMin=${o.reelThumbMin} shZ=${o.shapeZWeight} shSm=${o.shapeSmoothMs} thZ=${o.thumbZWeight} thSm=${o.thumbSmoothMs} volFist=${o.volFistEnter || o.fistEnter} pinchClose=${o.pinchClose}`);
+
+  hudEl.innerHTML = lines.join('\n');
+  lastHudSnapshotText = hudEl.textContent;
+}
+
+// ---------- Self-Test Mode (Ctrl+Shift+T) ----------
+const SELF_TEST_STAGES = [
+  { id: 'thumbs-up', label: 'THUMBS-UP (Volume Up)', target: 'volume', checkPose: (d) => !!(d?.thumb && !d.pinched && !d.thumb.shakaShape && d.thumb.fistShape && d.volArmed && d.thumb.volExtOk && d.thumb.volStOk && d.thumb.volLenOk && d.thumb.volTiltOk && d.thumb.tilt > 0), didFire: (evs, info) => evs.some((e) => e.type === 'knob' && e.target === 'volume' && e.amount > 0) || (info.mode === 'volume' && info.knob?.dir > 0) },
+  { id: 'v-sign', label: 'V SIGN (Reel Next)', target: 'v', checkPose: (d) => !!(d?.reel && !d.pinched && !d.thumbPose && d.reel.vRi && d.reel.vRm && d.reel.vRr && d.reel.vRp && d.reel.vThumbOk), didFire: (evs, info) => evs.some((e) => e.type === 'reel' && e.dir === 'next') || (info.reel?.kind === 'next' && info.reel?.state === 'done') },
+  { id: 'rock-sign', label: 'ROCK SIGN (Reel Prev)', target: 'rock', checkPose: (d) => !!(d?.reel && !d.pinched && !d.thumbPose && d.reel.rRi && d.reel.rRp && d.reel.rRm && d.reel.rRr && d.reel.rThumbOk), didFire: (evs, info) => evs.some((e) => e.type === 'reel' && e.dir === 'prev') || (info.reel?.kind === 'prev' && info.reel?.state === 'done') },
+  { id: 'shaka-up', label: 'SHAKA-UP (Brightness Up)', target: 'shaka', checkPose: (d) => !!(d?.thumb && !d.pinched && d.thumb.shakaShape && d.thumb.shExtOk && d.thumb.shStOk && d.thumb.shLenOk && d.thumb.shTiltOk && d.thumb.tilt > 0), didFire: (evs, info) => evs.some((e) => e.type === 'knob' && e.target === 'brightness' && e.amount > 0) || (info.mode === 'brightness' && info.knob?.dir > 0) },
+  { id: 'shaka-down', label: 'SHAKA-DOWN (Brightness Down)', target: 'shaka', checkPose: (d) => !!(d?.thumb && !d.pinched && d.thumb.shakaShape && d.thumb.shExtOk && d.thumb.shStOk && d.thumb.shLenOk && d.thumb.shTiltOk && d.thumb.tilt < 0), didFire: (evs, info) => evs.some((e) => e.type === 'knob' && e.target === 'brightness' && e.amount < 0) || (info.mode === 'brightness' && info.knob?.dir < 0) },
+  { id: 'thumbs-down', label: 'THUMBS-DOWN (Volume Down)', target: 'volume', checkPose: (d) => !!(d?.thumb && !d.pinched && !d.thumb.shakaShape && d.thumb.fistShape && d.volArmed && d.thumb.volExtOk && d.thumb.volStOk && d.thumb.volLenOk && d.thumb.volTiltOk && d.thumb.tilt < 0), didFire: (evs, info) => evs.some((e) => e.type === 'knob' && e.target === 'volume' && e.amount < 0) || (info.mode === 'volume' && info.knob?.dir < 0) },
+  { id: 'open-palm', label: 'OPEN PALM (No False Trigger)', target: 'palm', checkPose: (d) => !!(d && d.ri > 1.4 && d.rm > 1.4 && d.rr > 1.4 && d.rp > 1.4 && !d.pinched && !d.fist && !d.thumbPose && !d.reelKind), didFire: (evs, info) => evs.length === 0 && info.mode === 'point' },
+];
+
+const selfTest = {
+  active: false,
+  phase: 'idle', // 'prep' | 'capture' | 'done'
+  stageIdx: 0,
+  phaseStart: 0,
+  frames: 0,
+  noHand: 0,
+  posePass: 0,
+  fired: false,
+  failCounts: {},
+  events: [],
+  results: [],
+  sweepQueue: [],
+  sweepResults: [],
+};
+
+function startSelfTest(sweepQueue = []) {
+  selfTest.active = true;
+  selfTest.phase = 'prep';
+  selfTest.stageIdx = 0;
+  selfTest.phaseStart = performance.now();
+  selfTest.frames = 0; selfTest.noHand = 0; selfTest.posePass = 0; selfTest.fired = false;
+  selfTest.failCounts = {}; selfTest.events = []; selfTest.results = [];
+  selfTest.sweepQueue = sweepQueue;
+  if (!sweepQueue.length) selfTest.sweepResults = [];
+  if (engine) engine.debug = true;
+  const p = $('self-test-panel');
+  if (p) p.hidden = false;
+  renderSelfTestPanel(0);
+}
+
+function stopSelfTest() {
+  selfTest.active = false;
+  selfTest.phase = 'idle';
+  if (engine) engine.debug = !!debugOverlay;
+  const p = $('self-test-panel');
+  if (p) p.hidden = true;
+}
+
+function toggleSelfTest() {
+  if (selfTest.active) stopSelfTest();
+  else startSelfTest();
+}
+
+function recordFailReason(stage, d) {
+  const blk = computeBlockedBy(d);
+  let reason = 'no hand';
+  if (d) {
+    if (stage.target === 'volume') reason = blk.vol;
+    else if (stage.target === 'v') reason = blk.v;
+    else if (stage.target === 'rock') reason = blk.rock;
+    else if (stage.target === 'shaka') reason = blk.shaka;
+    else reason = `mode=${d.pinched ? 'pinched' : d.fist ? 'fist' : 'curled'}`;
+  }
+  const first = reason.split(',')[0].trim();
+  selfTest.failCounts[first] = (selfTest.failCounts[first] || 0) + 1;
+}
+
+function stepSelfTest(lm, info, now) {
+  if (!selfTest.active || selfTest.phase === 'done') return;
+  const elapsed = now - selfTest.phaseStart;
+  if (selfTest.phase === 'prep') {
+    if (elapsed >= 1500) {
+      selfTest.phase = 'capture';
+      selfTest.phaseStart = now;
+      selfTest.frames = 0; selfTest.noHand = 0; selfTest.posePass = 0; selfTest.fired = false;
+      selfTest.failCounts = {}; selfTest.events = [];
+    }
+    renderSelfTestPanel(elapsed);
+    return;
+  }
+  const stage = SELF_TEST_STAGES[selfTest.stageIdx];
+  selfTest.frames++;
+  if (!lm) {
+    selfTest.noHand++;
+    recordFailReason(stage, null);
+  } else {
+    const ok = stage.checkPose(info.dbg);
+    if (ok) selfTest.posePass++;
+    else recordFailReason(stage, info.dbg);
+    if (stage.didFire(selfTest.events, info)) selfTest.fired = true;
+  }
+
+  if (elapsed >= 4000) {
+    const topFail = Object.entries(selfTest.failCounts).sort((a, b) => b[1] - a[1])[0]?.[0] || '-';
+    const n = Math.max(1, selfTest.frames);
+    selfTest.results.push({
+      gesture: stage.label,
+      noHandPct: Math.round((selfTest.noHand / n) * 100),
+      posePassPct: Math.round((selfTest.posePass / n) * 100),
+      fired: selfTest.fired,
+      topFail: selfTest.posePass === selfTest.frames ? 'NONE' : topFail,
+    });
+    selfTest.stageIdx++;
+    if (selfTest.stageIdx >= SELF_TEST_STAGES.length) {
+      const comboLabel = `del=${abState.delegate || activeDelegate}, in=${abState.detect || 'default'}, enh=${abState.enh || (winEnhancer?.active ? 'on' : 'off')}, conf=${abState.mpconf || 'default'}`;
+      selfTest.sweepResults.push({ combo: comboLabel, results: selfTest.results.slice() });
+      if (selfTest.sweepQueue.length > 0) {
+        const nextCombo = selfTest.sweepQueue.shift();
+        applyAbCombo(nextCombo).then(() => startSelfTest(selfTest.sweepQueue));
+        return;
+      }
+      selfTest.phase = 'done';
+    } else {
+      selfTest.phase = 'prep';
+      selfTest.phaseStart = now;
+    }
+  }
+  renderSelfTestPanel(elapsed);
+}
+
+async function applyAbCombo(combo) {
+  if (combo.delegate) abState.delegate = combo.delegate;
+  if (combo.detect) abState.detect = combo.detect;
+  if (combo.enh) abState.enh = combo.enh;
+  if (combo.mpconf) abState.mpconf = combo.mpconf;
+  await rebuildLandmarkerWithAb();
+}
+
+function formatSelfTestSummary() {
+  if (!selfTest.sweepResults.length && !selfTest.results.length) return null;
+  const sets = selfTest.sweepResults.length ? selfTest.sweepResults : [{ combo: `del=${activeDelegate}, in=${abState.detect || 'default'}, enh=${abState.enh || (winEnhancer?.active ? 'on' : 'off')}`, results: selfTest.results }];
+  return sets.map((s) =>
+    `[${s.combo}]\n` + s.results.map((r) => `  ${r.gesture}: noHand=${r.noHandPct}% posePass=${r.posePassPct}% fired=${r.fired ? 'YES' : 'NO'} topFail=${r.topFail}`).join('\n')
+  ).join('\n\n');
+}
+
+function renderSelfTestPanel(elapsed) {
+  const p = $('self-test-panel');
+  if (!p) return;
+  const st = SELF_TEST_STAGES[selfTest.stageIdx];
+  let html = '';
+  if (selfTest.phase === 'prep' && st) {
+    const rem = Math.max(0, (1500 - elapsed) / 1000).toFixed(1);
+    html += `<div style="font-size:15px;font-weight:700;color:#fbbf24">GET READY (${rem}s): ${escHtml(st.label)}</div>`;
+  } else if (selfTest.phase === 'capture' && st) {
+    const rem = Math.max(0, (4000 - elapsed) / 1000).toFixed(1);
+    html += `<div style="font-size:16px;font-weight:700;color:#34d399">HOLD: ${escHtml(st.label)} — ${rem}s</div>`;
+  } else {
+    html += `<div style="font-size:15px;font-weight:700;color:#93c5fd">SELF-TEST COMPLETE</div>`;
+  }
+  html += `<div style="margin-top:6px"><button id="st-copy">Copy Summary</button><button id="st-sweep" class="sec">Run A/B Sweep</button><button id="st-close" class="sec">Close (Ctrl+Shift+T)</button></div>`;
+  if (selfTest.results.length) {
+    html += `<table><thead><tr><th>Gesture</th><th>No Hand %</th><th>Pose Pass %</th><th>Fired?</th><th>Top Failing Condition</th></tr></thead><tbody>`;
+    for (const r of selfTest.results) {
+      html += `<tr><td>${escHtml(r.gesture)}</td><td>${r.noHandPct}%</td><td>${r.posePassPct}%</td><td style="color:${r.fired ? '#34d399' : '#f87171'}">${r.fired ? 'YES' : 'NO'}</td><td>${escHtml(r.topFail)}</td></tr>`;
+    }
+    html += `</tbody></table>`;
+  }
+  p.innerHTML = html;
+  $('st-copy')?.addEventListener('click', () => copyDiagnostics($('st-copy')));
+  $('st-close')?.addEventListener('click', () => stopSelfTest());
+  $('st-sweep')?.addEventListener('click', () => {
+    const queue = [
+      { delegate: 'GPU', detect: 'raw', enh: 'off' },
+      { delegate: 'CPU', detect: 'raw', enh: 'off' },
+      { delegate: 'GPU', detect: '640', enh: 'on' },
+      { delegate: 'CPU', detect: '480', enh: 'on' },
+    ];
+    const first = queue.shift();
+    applyAbCombo(first).then(() => startSelfTest(queue));
+  });
+}

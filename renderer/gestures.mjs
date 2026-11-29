@@ -193,6 +193,7 @@ export class GestureEngine {
     this.emit = emit;
     this.screen = screen;            // {w, h} in OS screen coordinates
     this.o = { ...DEFAULTS, ...opts };
+    this.debug = false;
     this._reset();
     this.lost = true;
     this.lastSeen = -1e9;
@@ -392,6 +393,7 @@ export class GestureEngine {
 
     // ---- thumb gestures: fist+thumb = volume, shaka+thumb = brightness ----
     const volOn = !!o.volumeEnabled, briOn = !!o.brightnessEnabled;
+    let dbgThumb = null;
     if (volOn || briOn) {
       const tStay = this.tpKey;
       // Thumb "out" is judged on shape, not on exact screen angle: it must be away from the index knuckle and
@@ -462,6 +464,31 @@ export class GestureEngine {
       const rawT = this.pinched ? null
         : (briOn && shakaShape && thumbOutShaka) ? 'brightness'
           : (volOn && !shakaShape && fistShape && this.volArmed && thumbOutVolume) ? 'volume' : null;
+      if (this.debug) {
+        const vfThr = (tStay && this.tpTarget === 'volume') ? vfx : vfe;
+        const volExtThr = keepVol ? o.thumbFistExtendStay : o.thumbFistExtend;
+        const volStThr = keepVol ? o.thumbStraightStay : o.thumbFistStraight;
+        const volLenThr = keepVol ? o.thumbFistLen * 0.75 : o.thumbFistLen;
+        const shExtThr = keepBri ? o.thumbExtendStay : o.thumbExtend;
+        const shStThr = keepBri ? o.thumbStraightStay : o.thumbStraight;
+        const shTiltThr = keepBri ? o.thumbTiltStay : o.thumbTilt;
+        dbgThumb = {
+          thumbExt, thumbStraight, tilt, rawTilt, tlenR, atilt,
+          fistShape, shakaShape, vfThr, sCurl, sExt,
+          volExtThr, volStThr, volLenThr, volTiltThr,
+          volExtOk: thumbExt > volExtThr,
+          volStOk: thumbStraight > volStThr,
+          volLenOk: tlenR > volLenThr,
+          volTiltOk: atilt > volTiltThr && (keepVol || (rawOk(volTiltThr) && (rawTilt < 0) === (tilt < 0))),
+          shExtThr, shStThr, shTiltThr,
+          shExtOk: thumbExt > shExtThr,
+          shStOk: thumbStraight > shStThr,
+          shLenOk: tlenR > 0.22,
+          shTiltOk: atilt > shTiltThr && (keepBri || rawOk(o.thumbTilt)),
+          shRiOk: ri < sCurl, shRmOk: rm < sCurl, shRrOk: rr < sCurl, shRpOk: rp > sExt && rp > rr + 0.3,
+          thumbOutVolume, thumbOutShaka, rawT,
+        };
+      }
       if (rawT) {
         const dir = tilt > 0 ? 1 : -1;
         if (!this.tpKey || rawT !== this.tpTarget || dir !== this.tpDir) {
@@ -546,6 +573,7 @@ export class GestureEngine {
     const freezeThr = Math.min(Math.max(o.pinchFreeze, closeThr * 1.3), openThr * 0.95);
     const distOf = { left: dI, right: dP };
 
+    let dbgPinch = null;
     if (this.pinched) {
       this.openFrames = distOf[this.kind] > openThr ? this.openFrames + 1 : 0;
       if (this.openFrames >= (this.dragging ? o.dragReleaseFrames : o.releaseConfirmFrames)) {
@@ -556,12 +584,14 @@ export class GestureEngine {
         if (kind === 'left') this.emit({ type: 'up' });
         else if (kind === 'right' && t - this.pressT <= o.rightClickMaxMs) this.emit({ type: 'rclick' });
       }
+      if (this.debug) dbgPinch = { blocked: false, otherWins: false, curledTight, closeThr, openThr, best: distOf[this.kind] };
     } else {
       let kind = 'left', best = dI;                       // index wins unless the pinky clearly beats it
       if (dP + o.pinchMargin < best) { kind = 'right'; best = dP; }
       // thumb resting on the middle / ring finger is not a click (it must not fall through to left click)
       const otherWins = kind === 'left' && (dM + o.pinchMargin < dI || dR + o.pinchMargin < dI);
       const blocked = this.fist || curledTight || reelPose || !!rawKind || thumbPose || otherWins;
+      if (this.debug) dbgPinch = { blocked, otherWins, curledTight, closeThr, openThr, best, cand: kind };
       if (!blocked && best < closeThr) {
         this.pinchFrames = kind === this.candKind ? this.pinchFrames + 1 : 1;
         this.candKind = kind;
@@ -594,6 +624,24 @@ export class GestureEngine {
     if (frozen) this._rebase();
     else { this._edgePull(dpx, dpy); this._follow({ x: this.pos.x + this.off.x, y: this.pos.y + this.off.y }); }
 
+    let dbgReel = null;
+    if (this.debug) {
+      const extN = (this.reelKind === 'next') ? o.reelExtendStay : o.reelExtend;
+      const curlN = (this.reelKind === 'next') ? o.reelCurlStay : o.reelCurl;
+      const thN = (this.reelKind === 'next') ? o.reelThumbStay : o.reelThumbMin;
+      const extP = (this.reelKind === 'prev') ? o.reelExtendStay : o.reelExtend;
+      const curlP = (this.reelKind === 'prev') ? o.reelCurlStay : o.reelCurl;
+      const thP = (this.reelKind === 'prev') ? o.reelThumbStay : o.reelThumbMin;
+      dbgReel = {
+        rawKind,
+        extN, curlN, thN,
+        vRi: ri > extN, vRm: rm > extN, vRr: rr < curlN, vRp: rp < curlN,
+        vThumbMin: Math.min(dI, dM), vThumbOk: Math.min(dI, dM) > thN,
+        extP, curlP, thP,
+        rRi: ri > extP, rRp: rp > extP, rRm: rm < curlP, rRr: rr < curlP,
+        rThumbMin: Math.min(dI, dP), rThumbOk: Math.min(dI, dP) > thP,
+      };
+    }
     const mode = thumbPose ? this.tpTarget
       : reelPose ? (this.reelFired ? 'reelDone' : 'reel')
         : this.fist ? 'clutch'
@@ -601,10 +649,27 @@ export class GestureEngine {
             : this.kind === 'left' ? 'hold'
               : this.kind === 'right' ? 'rhold'
                 : frozen ? 'pinch' : 'point';
-    return this._info(mode, {
+    const out = this._info(mode, {
       present: true, pinchD: dI, anchor: 'palm', anchorPt, knob: { target: this.tpTarget, dir: this.tpDir }, thumbDbg: this.thumbDbg,
       reel: { pose: reelPose, kind: this.reelKind, state: this.reelFired ? 'done' : 'holding', progress: +reelProgress.toFixed(2) },
       reelDbg: this.reelDbg,
     });
+    if (this.debug) {
+      out.dbg = {
+        hs, aspect,
+        ri, rm, rr, rp,
+        rawRatios: ratios,
+        dI, dM, dR, dP,
+        pinched: this.pinched, kind: this.kind, candKind: this.candKind,
+        fist: this.fist, fistFrames: this.fistFrames,
+        thumbPose, tpKey: this.tpKey, tpTarget: this.tpTarget, tpDir: this.tpDir,
+        reelKind: this.reelKind, reelFired: this.reelFired,
+        volArmed: this.volArmed,
+        thumb: dbgThumb,
+        reel: dbgReel,
+        pinch: dbgPinch,
+      };
+    }
+    return out;
   }
 }
