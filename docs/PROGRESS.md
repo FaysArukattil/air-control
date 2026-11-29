@@ -165,3 +165,28 @@ All packaging, CI/CD release automation, open-source documentation, supporting G
 1. Bump `"version"` to `"1.0.2"` in `package.json`, commit, push `main`, and tag `v1.0.2`.
 2. Verify CI `build-windows` (`Air-Control-Setup.exe` size), `build-mac` (`Air-Control-mac-arm64.dmg` + `mac-smoke-log`), and `release` jobs on GitHub Actions.
 3. Test on real Apple Silicon Mac and real Windows x64 PC (cold start time, first-click delay, minimizing window while tracking, and GitHub Releases installer sizes).
+
+---
+
+# Phase 4: Windows FPS, Click Registration & Dark Camera Fixes (`v1.0.11` – `v1.0.13`)
+
+## Phase 4 Checklist
+- [x] Preserve macOS behavior identically to `v1.0.11` (`fc0ab46` revert + `!isMacPlatform` / `process.platform === 'win32'` gates)
+- [x] Fix Windows 3–7 FPS hybrid-GPU camera capture & background throttling (`main.js`, `renderer/app.js`)
+- [x] Add adaptive Windows low-FPS tap handling (`lowFpsMode`) and `Ctrl+Shift+D` debug overlay (`renderer/app.js`)
+- [x] Fix Windows title-bar/close-button click timing (`winClick`) and window z-order (`normal` always-on-top level) (`main.js`)
+- [x] Fix macOS cursor release bug (remove `blur` handler; keep `minimize`/`close` `releaseIfDown()`) (`main.js`)
+- [x] Fix dark camera on Windows by restoring `exposureMode: 'continuous'` (`renderer/app.js`)
+- [x] Verify `npm test` (`148/148` gesture tests), syntax checks, and macOS smoke test (`nutOk=true`), and push tag `v1.0.13`
+
+## Phase 4 Findings & Fixes
+- **Windows 3–7 FPS on hybrid-GPU laptops (`main.js`)**: `MediaFoundationD3D11VideoCapture` and `ZeroCopyVideoCapture` stall when sharing D3D11 frames across integrated/discrete GPUs; disabled both alongside `UseEcoQoSForBackgroundProcess` and `IntensiveWakeUpThrottling`, added `disable-background-timer-throttling`, `use-angle=d3d11`, `ignore-gpu-blocklist`, `disable-gpu-vsync`, and `win.webContents.setBackgroundThrottling(false)`.
+- **Windows capture, inference & watchdog (`renderer/app.js`)**:
+  - Separated Windows delegate cache (`air-control-delegate-win-v2`), added `getDetectInput()` (384 px `ImageData` for CPU delegate to avoid `gl.readPixels`, 640 px cap for GPU), `updateWinStats()` (auto GPU → CPU switch when `< 18 fps` and `avg > 34 ms`), and a single-chain `loop()` with a `!isMacPlatform` 33 ms watchdog firing `processFrame()` only when `> 40 ms` elapsed.
+  - Added `lowFpsMode` in `applySettings()` (drops `pinchConfirmFrames` / `releaseConfirmFrames` to `1` and raises `minCutoff` to `1.4` when `< 15 fps` for 2+ seconds) and `Ctrl+Shift+D` / `Cmd+Shift+D` debug overlay (`window.__air`).
+- **Windows clicks & macOS drag regression (`main.js`)**: Added `winClick(btn)` (15 ms `mouseToggle('down')` → `mouseToggle('up')`) on `win32` so title-bar close/minimize clicks register, set `alwaysOnTop` level to `'normal'` on Windows (`'floating'` on macOS), and kept `releaseIfDown()` on `minimize`/`close` without `blur`.
+- **Dark camera on Windows (`renderer/app.js`, `e7e2375`)**: Setting `exposureMode: 'manual'` with `exposureTime: 333` caused severe underexposure on Windows UVC/MediaFoundation drivers. Replaced it with an explicit `exposureMode: 'continuous'` restore when supported so normal auto-exposure applies.
+
+## Phase 4 Next Steps
+1. Monitor GitHub Actions `Release` workflow run for `v1.0.13` (`Air-Control-Setup.exe` & `Air-Control-mac-arm64.dmg`).
+2. Verify on Windows x64 hardware: bright camera feed on first launch, 25–30 fps in `Ctrl+Shift+D`, reliable pinch clicks, and working title-bar close/minimize buttons.
