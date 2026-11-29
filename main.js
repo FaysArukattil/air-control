@@ -492,6 +492,13 @@ public class WinCamFix {
     [PreserveSig] int Get(int Property, out int lValue, out int pFlags);
   }
 
+  [ComImport, Guid("C6E13360-30AC-11d0-A18C-00A0C9118956"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IAMVideoProcAmp {
+    [PreserveSig] int GetRange(int Property, out int pMin, out int pMax, out int pDelta, out int pDefault, out int pCapsFlags);
+    [PreserveSig] int Set(int Property, int lValue, int Flags);
+    [PreserveSig] int Get(int Property, out int lValue, out int pFlags);
+  }
+
   public static string UnlockAll() {
     var cat = new Guid("860BB310-5D01-11d0-BD3B-00A0C911CE86");
     var iidFilter = new Guid("56a86895-0ad4-11ce-b03a-0020af0ba770");
@@ -513,7 +520,17 @@ public class WinCamFix {
           int hrExp = cam.Set(4, 0, 1);   // Exposure = Auto (1)
           int hrSet = cam.Set(19, ${prio}, 2);  // AutoExposurePriority = ${prio}, Manual flag (2)
           if (hrSet != 0) hrSet = cam.Set(19, ${prio}, 1);
-          results.Add("cam" + idx + ":prio=${prio},get=" + hrGet + "(" + curVal + "),exp=" + hrExp + ",set=" + hrSet);
+          string ampInfo = "";
+          var amp = filterObj as IAMVideoProcAmp;
+          if (amp != null) {
+            int mn, mx, dl, df, fl;
+            int hrGainR = amp.GetRange(9, out mn, out mx, out dl, out df, out fl); // VideoProcAmp_Gain = 9
+            int hrGainS = (hrGainR == 0) ? amp.Set(9, mx, 2) : -1;
+            int hrBlcR = amp.GetRange(8, out mn, out mx, out dl, out df, out fl);  // VideoProcAmp_BacklightCompensation = 8
+            int hrBlcS = (hrBlcR == 0) ? amp.Set(8, mx, 2) : -1;
+            ampInfo = ",gain=" + hrGainR + "/" + hrGainS + ",blc=" + hrBlcR + "/" + hrBlcS;
+          }
+          results.Add("cam" + idx + ":prio=${prio},get=" + hrGet + "(" + curVal + "),exp=" + hrExp + ",set=" + hrSet + ampInfo);
         } else {
           results.Add("cam" + idx + ":no-camctrl");
         }

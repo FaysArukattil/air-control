@@ -1464,31 +1464,20 @@ async function tuneWinCamera(fps, now) {
       });
       return;
     }
-    // If 30fps shutter starves the sensor in a very dark room (rawLuma < 22), hand recognition fails.
-    // Re-enable UVC AutoExposurePriority=1 so the camera lengthens exposure to see the hand clearly.
+    // In very dim rooms (rawLuma < 22), probe/apply DirectShow IAMVideoProcAmp Gain & BacklightCompensation
+    // while keeping AutoExposurePriority=0 (30fps) — never drop back to 7fps.
     if (!winCam.lowLightFallback && winCam.rawLuma > 0 && winCam.rawLuma < 22 && bridge.winUnlockCamFps) {
       if (++winCam.darkRawSecs >= 3) {
         winCam.darkRawSecs = 0;
         winCam.lowLightFallback = true;
-        winCam.giveUp = true; // don't override with manual shutter when camFps drops for longer exposure
         await busy(async () => {
-          const res = await bridge.winUnlockCamFps({ priority: 1 });
-          tlog('uvc-lowlight-prio1', { rawLuma: winCam.rawLuma, ...(res || {}) });
+          const res = await bridge.winUnlockCamFps({ priority: 0 });
+          tlog('uvc-amp-boost-prio0', { rawLuma: winCam.rawLuma, ...(res || {}) });
         });
         return;
       }
     } else {
       winCam.darkRawSecs = 0;
-    }
-    // If lighting recovers while in low-light priority=1 mode, restore 30fps priority=0
-    if (winCam.lowLightFallback && winCam.rawLuma > 105 && bridge.winUnlockCamFps) {
-      winCam.lowLightFallback = false;
-      winCam.giveUp = false;
-      await busy(async () => {
-        const res = await bridge.winUnlockCamFps({ priority: 0 });
-        tlog('uvc-restore-30fps-prio0', { rawLuma: winCam.rawLuma, ...(res || {}) });
-      });
-      return;
     }
     if (camFps >= 24 || winCam.giveUp) { winCam.lowAutoSecs = 0; return; }   // camera delivers in auto: leave exposure alone
     if (++winCam.lowAutoSecs < 3) return;                                      // wait for 3 slow seconds, not a blip
@@ -1761,7 +1750,7 @@ function updateWinStats(detectDt, now) {
 
   if (winCam.p95 >= 70 || winEnhancer?.active) winCam.darkSecs = 0;
   if (debugOverlay && activeView === 'live' && $('last')) {
-    $('last').textContent = `v1.0.36 · ${fps} fps (cam ${winCam.camFps}) · ${activeDelegate} ${avg.toFixed(0)}ms · ${expStr} · bri+${winCam.briSteps} · ${enhStr} · L${winCam.p5}/${winCam.rawLuma}/${winCam.p95}`;
+    $('last').textContent = `v1.0.37 · ${fps} fps (cam ${winCam.camFps}) · ${activeDelegate} ${avg.toFixed(0)}ms · ${expStr} · bri+${winCam.briSteps} · ${enhStr} · L${winCam.p5}/${winCam.rawLuma}/${winCam.p95}`;
   } else if (winCam.p95 < 70 && (!winEnhancer?.active || (winCam.p95 - winCam.p5) < 2) && ++winCam.darkSecs >= 4 && activeView === 'live' && $('last')) {
     $('last').textContent = 'Camera image is very dark. Turn on a light or face a window.';
   } else if (winStats.lowSecs >= 4 && activeView === 'live' && $('last')) {
