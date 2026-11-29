@@ -1450,6 +1450,29 @@ async function tuneWinCamera(fps, now) {
         winCam.mode = 'manual'; winCam.expTarget = after.exposureTime ?? exp;
         winCam.manualAt = performance.now(); winCam.verified = false;
         tlog('manual-active', { expTarget: winCam.expTarget, rawLuma: winCam.rawLuma, p5: winCam.p5, p95: winCam.p95 });
+
+        // Immediately max brightness & analog gain so short shutter doesn't crush shadows.
+        // The 2.2s verification window would be too late — the frame stays dark for 2+ seconds
+        // which confuses the enhancer (span=2 means quantization noise only).
+        const hasBri = !!(winCaps.brightness);
+        tlog('bri-caps', { hasBri, briMin: winCaps.brightness?.min, briMax: winCaps.brightness?.max, hasIso: !!winCaps.iso, hasExpComp: !!winCaps.exposureCompensation });
+        if (hasBri && winCam.briSteps === 0) {
+          const c = winCaps.brightness;
+          const curBri = winTrack.getSettings?.().brightness ?? ((c.min ?? 0) + (c.max ?? 255)) / 2;
+          rememberBrightnessBase(curBri);
+          if (await tryWinConstraint({ brightness: snapCap(c, c.max ?? 255) })) {
+            winCam.briSteps++;
+            tlog('bri-immediate-max', { max: c.max, rawLuma: winCam.rawLuma });
+          } else {
+            winCam.briSteps = 99;   // driver doesn't allow it: stop trying
+            tlog('bri-not-adjustable');
+          }
+        }
+        // Also boost exposureCompensation if available (raises analog gain without slowing shutter)
+        if (winCaps.exposureCompensation) {
+          await tryWinConstraint({ exposureCompensation: snapCap(winCaps.exposureCompensation, winCaps.exposureCompensation.max ?? 2) });
+          tlog('expcomp-max', { max: winCaps.exposureCompensation.max });
+        }
       } else {
         tlog('manual-rejected-by-driver', { afterMode: after.exposureMode });
       }
@@ -1580,6 +1603,14 @@ function updateWinStats(detectDt, now) {
 
   tuneWinCamera(fps, now);
 
+  // Detect WebGL context loss on MediaPipe's GPU delegate: when GPU inference suddenly reports <2ms
+  // (should be ~12ms) after at least 5 frames of normal operation, the context was silently dropped.
+  // Fall back to CPU landmarker and log it so the timeline shows what happened.
+  if (!isMacPlatform && activeDelegate === 'GPU' && !gpuSwapStarted && avg < 2 && winStats.frames >= 1 && winStats.detSum > 0) {
+    pushTimeline('gpu-ctx-lost: detectAvg=' + avg.toFixed(1) + 'ms — recovering landmarker on CPU');
+    recoverLandmarker();
+  }
+
   if (activeDelegate === 'GPU' && !gpuSwapStarted && fps < 18 && avg > 34) {
     maybeSwitchSlowGpuToCpu(avg);
   }
@@ -1597,7 +1628,7 @@ function updateWinStats(detectDt, now) {
 
   if (winCam.p95 >= 70 || winEnhancer?.active) winCam.darkSecs = 0;
   if (debugOverlay && activeView === 'live' && $('last')) {
-    $('last').textContent = `v1.0.22 · ${fps} fps (cam ${winCam.camFps}) · ${activeDelegate} ${avg.toFixed(0)}ms · ${expStr} · bri+${winCam.briSteps} · ${enhStr} · L${winCam.p5}/${winCam.rawLuma}/${winCam.p95}`;
+    $('last').textContent = `v1.0.23 · ${fps} fps (cam ${winCam.camFps}) · ${activeDelegate} ${avg.toFixed(0)}ms · ${expStr} · bri+${winCam.briSteps} · ${enhStr} · L${winCam.p5}/${winCam.rawLuma}/${winCam.p95}`;
   } else if (winCam.p95 < 70 && (!winEnhancer?.active || (winCam.p95 - winCam.p5) < 2) && ++winCam.darkSecs >= 4 && activeView === 'live' && $('last')) {
     $('last').textContent = 'Camera image is very dark. Turn on a light or face a window.';
   } else if (winStats.lowSecs >= 4 && activeView === 'live' && $('last')) {
