@@ -1000,7 +1000,7 @@ bridge.onInit((d) => {
 });
 
 // ---------- camera + model ----------
-const DELEGATE_KEY = isMacPlatform ? 'air-control-delegate-v1' : 'air-control-delegate-win-v4';
+const DELEGATE_KEY = isMacPlatform ? 'air-control-delegate-v1' : 'air-control-delegate-win-v5';
 const GPU_TIMEOUT_MS = isMacPlatform ? 3500 : 6000;
 let perfVideoFrame = false, perfLandmark = false, perfMoved = false;
 let perfFrameCount = 0, perfDetectSum = 0, perfTotalSum = 0;
@@ -1129,7 +1129,7 @@ function ensureLandmarker() {
     makeLandmarkerFn = (delegate) => vision.HandLandmarker.createFromOptions(fileset, {
       baseOptions: { modelAssetPath: '/models/hand_landmarker.task', delegate },
       runningMode: 'VIDEO', numHands: 1,
-      minHandDetectionConfidence: isMacPlatform ? 0.6 : 0.30, minHandPresenceConfidence: isMacPlatform ? 0.6 : 0.30, minTrackingConfidence: isMacPlatform ? 0.6 : 0.30,
+      minHandDetectionConfidence: isMacPlatform ? 0.6 : 0.40, minHandPresenceConfidence: isMacPlatform ? 0.6 : 0.40, minTrackingConfidence: isMacPlatform ? 0.6 : 0.40,
     });
 
     const glOk = isMacPlatform ? true : probeGL().ok;
@@ -1750,7 +1750,7 @@ function updateWinStats(detectDt, now) {
 
   if (winCam.p95 >= 70 || winEnhancer?.active) winCam.darkSecs = 0;
   if (debugOverlay && activeView === 'live' && $('last')) {
-    $('last').textContent = `v1.0.37 · ${fps} fps (cam ${winCam.camFps}) · ${activeDelegate} ${avg.toFixed(0)}ms · ${expStr} · bri+${winCam.briSteps} · ${enhStr} · L${winCam.p5}/${winCam.rawLuma}/${winCam.p95}`;
+    $('last').textContent = `v1.0.38 · ${fps} fps (cam ${winCam.camFps}) · ${activeDelegate} ${avg.toFixed(0)}ms · ${expStr} · bri+${winCam.briSteps} · ${enhStr} · L${winCam.p5}/${winCam.rawLuma}/${winCam.p95}`;
   } else if (winCam.p95 < 70 && (!winEnhancer?.active || (winCam.p95 - winCam.p5) < 2) && ++winCam.darkSecs >= 4 && activeView === 'live' && $('last')) {
     $('last').textContent = 'Camera image is very dark. Turn on a light or face a window.';
   } else if (winStats.lowSecs >= 4 && activeView === 'live' && $('last')) {
