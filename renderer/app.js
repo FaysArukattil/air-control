@@ -1017,6 +1017,26 @@ window.addEventListener('keydown', (e) => {
     try { localStorage.setItem('air-control-debug', debugOverlay ? '1' : '0'); } catch { }
     if (!debugOverlay && $('last')) $('last').textContent = '';
   }
+  // Ctrl/Cmd+Shift+C: copy full camera diagnostic JSON to clipboard (Windows only, no-op on macOS).
+  // Share the output with developers when troubleshooting low-FPS issues.
+  if (!isMacPlatform && (e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'c') {
+    try {
+      const diag = {
+        appVersion: typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'unknown',
+        platform: navigator.platform,
+        userAgent: navigator.userAgent,
+        ...window.__air,
+      };
+      navigator.clipboard.writeText(JSON.stringify(diag, null, 2)).then(() => {
+        const el = $('last');
+        if (el) { const prev = el.textContent; el.textContent = '📋 Diagnostics copied! Paste in GitHub issue.'; setTimeout(() => { el.textContent = prev; }, 3000); }
+      }).catch(() => {
+        // Clipboard may be blocked; fall back to console for the user.
+        console.log('[air-control diagnostics]', JSON.stringify(window.__air, null, 2));
+        const el = $('last'); if (el) el.textContent = 'Diagnostics logged to DevTools console (F12).';
+      });
+    } catch { }
+  }
 });
 
 // Detect software-rendered WebGL2 (e.g. SwiftShader / Microsoft Basic Render) so MediaPipe doesn't run "GPU" on CPU.
@@ -1239,6 +1259,8 @@ const winCam = {
   tunedAt: 0, settledAt: 0, tunerBusy: false, tunedFinal: false,
   tried720: false, switched720: false, lumaSeq: 0,
   camFps: 0, trial720: '', manualAt: 0, baseCamFps: 0, verified: false, giveUp: false, briSteps: 0, gainEma: null, darkSecs: 0,
+  // Stage-1 diagnostic: each decision tuneWinCamera() makes is appended here (capped at 30 entries).
+  tuneLog: [],
 };
 // True camera delivery rate, counted from the video element itself, so it is not confused with a slow model.
 let camFrameCount = 0, camCounterOn = false;
@@ -1338,12 +1360,19 @@ async function tuneWinCamera(fps, now) {
   const canManual = !!(winCaps.exposureMode?.includes('manual') && winCaps.exposureTime);
   const camSizeInfo = () => { const st = winTrack.getSettings?.() || {}; camInfo = `${st.width || 0}x${st.height || 0}@${Math.round(st.frameRate || 0)}`; };
   const busy = async (fn) => { winCam.tunerBusy = true; try { await fn(); } catch { } finally { winCam.tunedAt = performance.now(); winCam.tunerBusy = false; } };
+  /** Append a tuner decision to the diagnostic log (capped at 30 entries). */
+  const tlog = (action, detail = {}) => {
+    const entry = { t: Math.round(now), action, camFps, fps, ...detail };
+    winCam.tuneLog.push(entry);
+    if (winCam.tuneLog.length > 30) winCam.tuneLog.splice(0, winCam.tuneLog.length - 30);
+  };
 
   if (winCam.mode === 'auto') {
     // Judge the 720p trial from the previous round.
     if (winCam.trial720 === 'pending') {
       winCam.trial720 = 'done';
-      if (camFps >= 24) { winCam.lowAutoSecs = 0; return; }       // 720p fixed the frame rate: keep it
+      if (camFps >= 24) { winCam.lowAutoSecs = 0; tlog('720p-ok'); return; }       // 720p fixed the frame rate: keep it
+      tlog('720p-failed-revert');
       await busy(async () => {
         try { await winTrack.applyConstraints({ width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30, min: 15, max: 30 } }); } catch { }
         winCam.switched720 = false; camSizeInfo();
@@ -1357,6 +1386,7 @@ async function tuneWinCamera(fps, now) {
     // Step 1: some laptop cameras only deliver 30 fps at 720p (MJPEG) and 7-15 fps at 480p (YUY2).
     if (!winCam.tried720 && winCaps.width?.max >= 1280) {
       winCam.tried720 = true; winCam.trial720 = 'pending';
+      tlog('try-720p');
       await busy(async () => {
         await winTrack.applyConstraints({ width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } });
         winCam.switched720 = true; camSizeInfo();
@@ -1366,8 +1396,12 @@ async function tuneWinCamera(fps, now) {
 
     // Step 2: auto exposure is stretching the shutter past the frame time, which halves the frame rate in dim light.
     // Cap the shutter just under one frame (29 ms at 30 fps). Brightness is then recovered below, not by a longer shutter.
-    if (!canManual) return;
+    if (!canManual) {
+      tlog('no-manual-support', { canManual, expModes: winCaps.exposureMode, hasExpTime: !!winCaps.exposureTime });
+      return;
+    }
     winCam.baseCamFps = camFps;
+    tlog('try-manual-shutter', { baseCamFps: camFps, canManual });
     await busy(async () => {
       await tryWinConstraint({ exposureMode: 'manual' });
       const exp = snapCap(winCaps.exposureTime, 290);
@@ -1376,6 +1410,9 @@ async function tuneWinCamera(fps, now) {
       if (after.exposureMode === 'manual') {
         winCam.mode = 'manual'; winCam.expTarget = after.exposureTime ?? exp;
         winCam.manualAt = performance.now(); winCam.verified = false;
+        tlog('manual-active', { expTarget: winCam.expTarget });
+      } else {
+        tlog('manual-rejected-by-driver', { afterMode: after.exposureMode });
       }
     });
     return;
@@ -1386,12 +1423,15 @@ async function tuneWinCamera(fps, now) {
   if (!winCam.verified && now - winCam.manualAt > 3500) {
     winCam.verified = true;
     if (camFps < winCam.baseCamFps + 4) {
+      tlog('giveup', { baseCamFps: winCam.baseCamFps, camFps });
       await busy(() => revertWinToAuto(true));
       return;
     }
+    tlog('manual-verified-fps-gained', { baseCamFps: winCam.baseCamFps, camFps });
   }
   // Room got brighter: a shutter locked for a dim room would now over-expose. Auto exposure is fast again, so go back to it.
   if (winCam.verified && winCam.rawLuma > 185) {
+    tlog('revert-bright-room', { rawLuma: winCam.rawLuma });
     await busy(() => revertWinToAuto(false));
     return;
   }
@@ -1403,8 +1443,13 @@ async function tuneWinCamera(fps, now) {
     if (cur < (c.max ?? 255) - step) {
       rememberBrightnessBase(cur);
       await busy(async () => {
-        if (await tryWinConstraint({ brightness: snapCap(c, Math.min(c.max ?? 255, cur + span * 0.12)) })) winCam.briSteps++;
-        else winCam.briSteps = 99;                                                 // control not adjustable: stop trying
+        if (await tryWinConstraint({ brightness: snapCap(c, Math.min(c.max ?? 255, cur + span * 0.12)) })) {
+          winCam.briSteps++;
+          tlog('bri-step', { briSteps: winCam.briSteps, rawLuma: winCam.rawLuma });
+        } else {
+          winCam.briSteps = 99;                                                 // control not adjustable: stop trying
+          tlog('bri-not-adjustable');
+        }
       });
     }
   }
@@ -1450,10 +1495,21 @@ function updateWinStats(detectDt, now) {
   const fps = Math.round(winStats.frames / dtSec);
   const avg = winStats.frames ? winStats.detSum / winStats.frames : 0;
   winCam.camFps = Math.round(camFrameCount / dtSec); camFrameCount = 0;
+  // Build a compact but complete diagnostic snapshot. Stringify winCaps/winSettings safely
+  // so they survive being read from the console or copied to clipboard.
+  const _caps = winCaps ? Object.fromEntries(Object.entries(winCaps).map(([k, v]) => [k, v])) : null;
+  const _settings = winTrack?.getSettings?.() ?? null;
   window.__air = {
     fps, camFps: winCam.camFps, detectAvgMs: +avg.toFixed(1), delegate: activeDelegate, cam: camInfo, lowFpsMode, briSteps: winCam.briSteps,
     expMode: winCam.mode, expTarget: winCam.expTarget, rawLuma: winCam.rawLuma,
     p5: winCam.p5, p95: winCam.p95, scale: +winCam.scale.toFixed(2),
+    // Stage-1 diagnostic fields — not shown in the small overlay but available via JSON.stringify(window.__air)
+    giveUp: winCam.giveUp,
+    camLabel: winTrack?.label ?? null,
+    glRenderer: probeGL().renderer,
+    winCaps: _caps,
+    winSettings: _settings,
+    tuneLog: winCam.tuneLog.slice(),
   };
 
   tuneWinCamera(fps, now);

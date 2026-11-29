@@ -481,6 +481,17 @@ if (process.platform === 'win32') {
   app.commandLine.appendSwitch('ignore-gpu-blocklist');
   // Disable VSync throttling so the render loop isn't capped to monitor refresh
   app.commandLine.appendSwitch('disable-gpu-vsync');
+
+  // Diagnostic A/B test: set AIR_WIN_DSHOW=1 in env to fall back from Media Foundation to
+  // DirectShow for camera capture. DirectShow bypasses the Windows Camera Frame Server,
+  // exposes more UVC exposure/gain controls to getUserMedia, and sometimes unlocks 30 fps on
+  // cameras where MF FrameServer holds AutoExposurePriority=1 without exposing a web API override.
+  // Usage: AIR_WIN_DSHOW=1 npm start   (Windows PowerShell: $env:AIR_WIN_DSHOW=1; npm start)
+  // Report camFps before/after via Ctrl+Shift+D or Ctrl+Shift+C when testing.
+  if (process.env.AIR_WIN_DSHOW === '1') {
+    app.commandLine.appendSwitch('disable-features',
+      'CalculateNativeWinOcclusion,UseEcoQoSForBackgroundProcess,IntensiveWakeUpThrottling,MediaFoundationD3D11VideoCapture,ZeroCopyVideoCapture,MediaFoundationVideoCapture');
+  }
 }
 process.on('SIGTERM', () => { releaseIfDown(); app.exit(0); });
 app.whenReady().then(createWindow);
