@@ -3,8 +3,6 @@ const { app, BrowserWindow, ipcMain, session, systemPreferences, dialog, screen:
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
-const os = require('node:os');
-const { CursorDriver } = require('./cursor-driver');
 
 const PERF = process.env.AIR_PERF === '1';
 const PERF_T0 = PERF ? Date.now() : 0;
@@ -15,12 +13,7 @@ function perfMark(label, extra = '') {
 }
 
 let libnut = null;                // direct native OS input bridge (@nut-tree-fork/libnut)
-let driver = null;               // smooth pointer glide + real mouse/trackpad sharing (cursor-driver.js)
 let isDown = false;
-// Glide smooths the 30 fps webcam steps on Windows. macOS already feels right, so it stays a straight pass-through
-// there unless forced on (AIR_GLIDE=1). AIR_GLIDE=0 forces it off. AIR_EXTERNAL=0 turns off trackpad sharing.
-const GLIDE = process.env.AIR_GLIDE ? process.env.AIR_GLIDE === '1' : process.platform === 'win32';
-const SHARE_WITH_MOUSE = process.env.AIR_EXTERNAL !== '0';
 let reelMode = 'keys';               // 'keys' | 'wheel' (auto-detect reels, use that method there) | 'reels' (always one step) | 'page' (always continuous)
 const REEL_TITLES = /reels?\b|shorts|tiktok|instagram|snapchat|spotlight|youtube/i;   // active window titles treated as "reels" (edit to taste)
 const REEL_WHEEL_SCROLL = 45;        // wheel notches to scroll a full video completely in reel apps
@@ -105,13 +98,7 @@ async function loadNut() {
     libnut.setKeyboardDelay(0);
     const sz = libnut.getScreenSize();
     screenSize = { w: sz.width, h: sz.height };
-    driver = new CursorDriver({
-      libnut, platform: process.platform, glide: GLIDE, detectExternal: SHARE_WITH_MOUSE,
-      isDown: () => isDown,
-      // a real mouse/trackpad moved the pointer: tell the gesture engine to carry on from there
-      onResync: (x, y) => { if (win && !win.isDestroyed()) win.webContents.send('cursor-sync', { x, y }); },
-    });
-    perfMark('nut/libnut loaded', `libnut=${!!libnut} glide=${GLIDE}`);
+    perfMark('nut/libnut loaded', `libnut=${!!libnut}`);
     return true;
   } catch (e) {
     console.error('libnut failed to load:', e);
@@ -151,35 +138,21 @@ async function drain() {
   busy = false;
 }
 
-const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
-async function winClick(btn) {
-  libnut.mouseToggle('down', btn);
-  await sleepMs(18);
-  libnut.mouseToggle('up', btn);
-}
-
-async function perform(ev) {
+function perform(ev) {
   if (!libnut) return;
-  const isWin = process.platform === 'win32';
   switch (ev.type) {
-    // the driver glides toward the hand (and dragMouse-on-macOS / trackpad sharing live there)
-    case 'move': return driver ? driver.moveTo(ev.x, ev.y) : libnut.moveMouse(Math.round(ev.x), Math.round(ev.y));
-    // libnut is synchronous (no async/promise overhead) => the click lands the instant the gesture fires.
-    // flush() first so the pointer is exactly on the aimed spot, never somewhere along the glide.
-    case 'down':
-      if (driver?.flush() && isWin) await sleepMs(8);
-      isDown = true;
-      return libnut.mouseToggle('down', 'left');
-    case 'up':
-      if (driver?.flush() && isWin) await sleepMs(8);
-      isDown = false;
-      return libnut.mouseToggle('up', 'left');
-    case 'click':
-      if (driver?.flush() && isWin) await sleepMs(8);
-      return isWin ? winClick('left') : libnut.mouseClick('left');
-    case 'rclick':
-      if (driver?.flush() && isWin) await sleepMs(8);
-      return isWin ? winClick('right') : libnut.mouseClick('right');
+    case 'move': {
+      const x = Math.round(ev.x), y = Math.round(ev.y);
+      // macOS needs CGEventLeftMouseDragged while button is held; Windows SendInput move works natively while down
+      return process.platform === 'darwin' && isDown && libnut.dragMouse
+        ? libnut.dragMouse(x, y)
+        : libnut.moveMouse(x, y);
+    }
+    // libnut is synchronous (no async/promise overhead) => the click lands the instant the gesture fires
+    case 'down': isDown = true; return libnut.mouseToggle('down', 'left');
+    case 'up': isDown = false; return libnut.mouseToggle('up', 'left');
+    case 'click': return libnut.mouseClick('left');
+    case 'rclick': return libnut.mouseClick('right');
     case 'reel': {
       const next = ev.dir === 'next';
       return isPageContext().then((pageCtx) => {
@@ -399,22 +372,6 @@ function ensureAccessibilityAccess() {
   return trusted;
 }
 
-// ---------- keep Air Control at full speed while ANOTHER app has focus ----------
-// The whole point of the app is that you work in other windows, so Air Control is almost never the foreground
-// window. Windows (and Chromium) can lower the priority of background processes, which can make hand tracking
-// choppy or stall once you click another app. Raise our processes a notch so that cannot happen.
-function boostPriority() {
-  if (process.platform !== 'win32') return;
-  try {
-    const level = os.constants.priority.PRIORITY_ABOVE_NORMAL;
-    for (const m of app.getAppMetrics()) {
-      if (m.type === 'Browser' || m.type === 'Tab' || m.type === 'GPU') {
-        try { os.setPriority(m.pid, level); } catch { }
-      }
-    }
-  } catch { }
-}
-
 // ---------- window ----------
 let powerBlockerId = null;
 
@@ -446,8 +403,7 @@ async function createWindow() {
       contextIsolation: true, nodeIntegration: false, backgroundThrottling: false,
     },
   });
-  win.setAlwaysOnTop(true, process.platform === 'darwin' ? 'floating' : 'normal');
-  win.webContents.setBackgroundThrottling(false);
+  win.setAlwaysOnTop(true, 'floating');
   win.setMenuBarVisibility(false);
   if (process.platform === 'win32') win.removeMenu();
   perfMark('window created');
@@ -456,24 +412,13 @@ async function createWindow() {
     win.show();
     ensureAccessibilityAccess();
   });
-  win.on('minimize', () => { releaseIfDown(); });
-  win.on('close', () => { releaseIfDown(); });
-  win.on('closed', () => {
-    win = null;
-    if (osd && !osd.isDestroyed()) osd.close();
-  });
   win.webContents.on('did-finish-load', async () => {
     const nutOk = await nutPromise;
     const accessibilityOk = process.platform !== 'darwin' || systemPreferences.isTrustedAccessibilityClient(false);
     if (isSmokeTest) console.log(`[smoke] loaded nutOk=${nutOk} screen=${screenSize.w}x${screenSize.h}`);
     if (win && !win.isDestroyed()) {
-      let gl = '';
-      try { const f = app.getGPUFeatureStatus(); gl = `${f.webgl}/${f.gpu_compositing}`; } catch { }
-      win.webContents.send('init', { screen: screenSize, nutOk, accessibilityOk, platform: process.platform, gl });
+      win.webContents.send('init', { screen: screenSize, nutOk, accessibilityOk, platform: process.platform });
     }
-    boostPriority();
-    setTimeout(boostPriority, 3000);      // renderer / GPU processes may spawn a little later
-    setTimeout(boostPriority, 12000);
   });
   const urlParams = [];
   if (PERF) urlParams.push(`perf=${PERF_T0}`);
@@ -490,24 +435,6 @@ async function createWindow() {
 
 ipcMain.on('input', (_e, ev) => inject(ev));
 ipcMain.on('reel-mode', (_e, m) => { reelMode = ['keys', 'wheel', 'reels', 'page'].includes(m) ? m : 'keys'; });
-// Called when the renderer transitions from practice/simulation back to live.
-// Clears the cursor driver's stale position state so the first real hand move is
-// never mistaken for a physical trackpad/mouse move (avoids the cursor-stuck bug on macOS).
-ipcMain.on('reset-driver', () => {
-  if (driver) {
-    driver.osAfter = null;
-    driver.osBefore = null;
-    driver.extUntil = 0;
-    driver.extPos = null;
-    driver.settleUntil = 0;
-    driver.lastMoveAt = -1e9;
-    driver.writeGraceUntil = 0;
-    driver.cur = null;
-    driver.target = null;
-    driver.lastInt = null;
-    driver._stopTimer();
-  }
-});
 // Save a gesture log (landmark numbers only, never camera images) wherever the user chooses.
 ipcMain.handle('save-log', async (_e, name, text) => {
   const r = await dialog.showSaveDialog(win, { defaultPath: path.join(app.getPath('documents'), name), filters: [{ name: 'Gesture log', extensions: ['jsonl'] }] });
@@ -515,7 +442,7 @@ ipcMain.handle('save-log', async (_e, name, text) => {
   fs.writeFileSync(r.filePath, text);
   return r.filePath;
 });
-ipcMain.on('pin', (_e, v) => win && win.setAlwaysOnTop(!!v, process.platform === 'darwin' ? 'floating' : 'normal'));
+ipcMain.on('pin', (_e, v) => win && win.setAlwaysOnTop(!!v, 'floating'));
 ipcMain.on('open-external', (_e, url) => { if (typeof url === 'string' && /^https:\/\//.test(url)) shell.openExternal(url); });
 ipcMain.on('tracking-active', (_e, active) => {
   if (active && powerBlockerId === null) powerBlockerId = powerSaveBlocker.start('prevent-app-suspension');
@@ -526,23 +453,13 @@ ipcMain.on('perf', (_e, label, extra) => perfMark(`renderer: ${label}`, extra));
 app.commandLine.appendSwitch('log-level', '3');
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
-app.commandLine.appendSwitch('disable-background-timer-throttling');
 if (process.platform === 'win32') {
-  app.commandLine.appendSwitch('enable-gpu-rasterization');
-  app.commandLine.appendSwitch('ignore-gpu-blocklist');
-  // Prevent GPU vsync from throttling the frame pump to 60fps or lower
-  app.commandLine.appendSwitch('disable-gpu-vsync');
-  // NOTE: appendSwitch('disable-features', ...) REPLACES any earlier value, so every feature goes in ONE list.
-  //  CalculateNativeWinOcclusion      stops Windows from deciding the window is "hidden" and pausing video frames
-  //  UseEcoQoSForBackgroundProcess    stops Chromium putting the renderer on slow efficiency cores when unfocused
-  //  IntensiveWakeUpThrottling        no timer throttling for a page that is not in front
-  app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion,UseEcoQoSForBackgroundProcess,IntensiveWakeUpThrottling');
+  app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 }
 process.on('SIGTERM', () => { releaseIfDown(); app.exit(0); });
 app.whenReady().then(createWindow);
 app.on('before-quit', () => {
   releaseIfDown();
-  driver?.dispose();
   if (powerBlockerId !== null) { powerSaveBlocker.stop(powerBlockerId); powerBlockerId = null; }
 });
 app.on('window-all-closed', () => app.quit());

@@ -7,8 +7,6 @@ contextBridge.exposeInMainWorld('air', {
 	setPinned: (v) => ipcRenderer.send('pin', v),
 	openExternal: (url) => ipcRenderer.send('open-external', url),
 	setTrackingActive: (active) => ipcRenderer.send('tracking-active', !!active),
-	resetDriver: () => ipcRenderer.send('reset-driver'),
 	perf: (label, extra) => ipcRenderer.send('perf', label, extra),
 	onInit: (cb) => ipcRenderer.on('init', (_e, data) => cb(data)),
-	onCursorSync: (cb) => ipcRenderer.on('cursor-sync', (_e, data) => cb(data)),
 });
