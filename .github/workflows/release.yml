@@ -119,7 +119,13 @@ jobs:
           set +e
           AIR_CONTROL_SMOKE=1 ELECTRON_ENABLE_LOGGING=1 "/Applications/Air Control.app/Contents/MacOS/Air Control" > mac-smoke.log 2>&1 &
           APP_PID=$!
-          sleep 10
+          # Wait for the app to report it loaded (up to 60s) instead of a fixed 10s sleep:
+          # first launch of a freshly installed app on a CI runner can be slow (Gatekeeper / signature checks).
+          for _ in $(seq 1 60); do
+            grep -q "\[smoke\] loaded" mac-smoke.log 2>/dev/null && break
+            kill -0 "$APP_PID" 2>/dev/null || break
+            sleep 1
+          done
           ALIVE=0
           if kill -0 "$APP_PID" 2>/dev/null; then
             ALIVE=1
@@ -134,7 +140,7 @@ jobs:
           APP_RC=$?
           set -e
 
-          echo "App alive after 10s: $ALIVE (rc=$APP_RC)"
+          echo "App alive after wait: $ALIVE (rc=$APP_RC)"
           cat mac-smoke.log || true
 
           if [ "$ALIVE" -eq 0 ] && [ "$APP_RC" -ne 0 ]; then
@@ -145,7 +151,7 @@ jobs:
             echo "Fatal runtime or signature error detected in mac-smoke.log"
             exit 1
           fi
-          grep -q "\[smoke\] loaded nutOk=true" mac-smoke.log || { echo "App did not finish loading nut.js cleanly in 10s"; exit 1; }
+          grep -q "\[smoke\] loaded nutOk=true" mac-smoke.log || { echo "App did not finish loading nut.js cleanly within 60s"; exit 1; }
 
       - uses: actions/upload-artifact@v4
         if: always()
