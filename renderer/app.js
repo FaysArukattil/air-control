@@ -40,7 +40,7 @@ function resetOnboarding() {
   pracIdx = 0;
   pracDone.fill(false);
   resetSimState();
-} const DEFAULT_SETTINGS = { sensitivity: 0.75, pin: true, soundGesture: true, brightnessGesture: true, goodCamera: false };
+} const DEFAULT_SETTINGS = { sensitivity: 0.75, pin: true, soundGesture: true, brightnessGesture: true, lowLight: false };
 const SETTINGS = { ...DEFAULT_SETTINGS };
 try {
   const saved = JSON.parse(localStorage.getItem(KEY) || '{}');
@@ -53,7 +53,9 @@ try {
 } catch { }
 SETTINGS.soundGesture = SETTINGS.soundGesture !== false;
 SETTINGS.brightnessGesture = SETTINGS.brightnessGesture !== false;
-SETTINGS.goodCamera = !!SETTINGS.goodCamera;
+delete SETTINGS.goodCamera;                 // old inverted key: ignored so everyone starts with low-light OFF
+SETTINGS.lowLight = !!SETTINGS.lowLight;    // Windows only; default OFF = plain 30 fps camera, no enhancement
+const lowLightOn = () => !isMacPlatform && !!SETTINGS.lowLight;
 
 const sensEl = $('sensitivity');
 const sensValEl = $('sensitivity-val');
@@ -64,7 +66,7 @@ function isDefaultSettings() {
     SETTINGS.pin === DEFAULT_SETTINGS.pin &&
     SETTINGS.soundGesture === DEFAULT_SETTINGS.soundGesture &&
     SETTINGS.brightnessGesture === DEFAULT_SETTINGS.brightnessGesture &&
-    SETTINGS.goodCamera === DEFAULT_SETTINGS.goodCamera;
+    SETTINGS.lowLight === DEFAULT_SETTINGS.lowLight;
 }
 
 let resetFlashTimer = null;
@@ -77,7 +79,14 @@ function syncSettingsUI() {
   const gcRow = $('good-camera-row');
   if (gcRow) gcRow.style.display = isMacPlatform ? 'none' : '';
   const gcEl = $('good-camera');
-  if (gcEl) gcEl.checked = !SETTINGS.goodCamera;
+  if (gcEl) gcEl.checked = !!SETTINGS.lowLight;
+  const llBtn = $('lowlight-corner');
+  if (llBtn) {
+    llBtn.hidden = isMacPlatform;
+    llBtn.classList.toggle('on', !!SETTINGS.lowLight);
+    llBtn.setAttribute('aria-pressed', SETTINGS.lowLight ? 'true' : 'false');
+    const llSt = $('lowlight-state'); if (llSt) llSt.textContent = SETTINGS.lowLight ? 'ON' : 'OFF';
+  }
   const resetBtn = $('reset-settings');
   const resetHint = $('reset-hint');
   if (resetBtn && resetHint) {
@@ -137,13 +146,20 @@ $('brightness-gesture').onchange = (e) => {
   applySettings();
 };
 
-$('good-camera')?.addEventListener('change', (e) => {
-  SETTINGS.goodCamera = !e.target.checked;
+function setLowLight(on) {
+  on = !!on && !isMacPlatform;
+  if (SETTINGS.lowLight === on) { syncSettingsUI(); return; }
+  SETTINGS.lowLight = on;
   applySettings();
-});
+  applyLowLightChange();
+}
+$('good-camera')?.addEventListener('change', (e) => setLowLight(e.target.checked));
+$('lowlight-corner')?.addEventListener('click', () => setLowLight(!SETTINGS.lowLight));
 
 $('reset-settings')?.addEventListener('click', () => {
+  const wasLowLight = SETTINGS.lowLight;
   Object.assign(SETTINGS, DEFAULT_SETTINGS);
+  if (wasLowLight) setTimeout(applyLowLightChange, 0);
   const resetBtn = $('reset-settings');
   const resetHint = $('reset-hint');
   clearTimeout(resetFlashTimer);
@@ -1418,8 +1434,9 @@ function ensureTracker() {
               true,
             ]
             : [
-              { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 60, min: 20 } },
-              { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30, min: 15 } },
+              // Normal camera: plain 640x480 @ 30 fps (asking for 60 pushes many webcams into heavy modes).
+              { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30, max: 30 } },
+              { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } },
               { width: { ideal: 640 }, height: { ideal: 480 } },
             ];
         let lastCamErr;
@@ -1613,7 +1630,7 @@ function measureWinLuma() {
   winCam.p5 = lumaSamples[Math.floor(n * 0.05)];
   winCam.p95 = lumaSamples[Math.floor(n * 0.95)];
   // In WIN_QUALITY_MODE, luma runs purely for diagnostics and must not drive CSS filter or CPU LUT changes.
-  if (!WIN_QUALITY_MODE && !SETTINGS.goodCamera) updateWinLift(winCam.rawLuma);
+  if (!WIN_QUALITY_MODE && lowLightOn()) updateWinLift(winCam.rawLuma);
 }
 
 // The camera driver (not this app) remembers brightness / contrast / exposure between runs, so anything we change must be undone.
@@ -1653,7 +1670,7 @@ window.addEventListener('pagehide', () => { try { if (winTrack && winCam.mode ==
 
 async function tuneWinCamera(fps, now) {
   if (WIN_QUALITY_MODE) return;
-  if (SETTINGS.goodCamera) return;  // user chose "Good Camera" — skip all tuning
+  if (!lowLightOn()) return;  // low-light OFF (default): leave the camera alone, no tuning
   if (!winTrack || !winCaps || winCam.tunerBusy) return;
   if (now - winCam.settledAt < 1500 || now - winCam.tunedAt < 2200) return;
   const camFps = winCam.camFps;
@@ -1867,6 +1884,39 @@ async function tuneWinCamera(fps, now) {
   }
 }
 
+// Called when the user flips the low-light toggle (corner button / settings) while the app is running.
+function applyLowLightChange() {
+  if (isMacPlatform) return;
+  const now = performance.now();
+  if (lowLightOn()) {
+    // Fresh start for the auto-tuner (UVC priority unlock, 720p/320p trials, enhancer).
+    Object.assign(winCam, {
+      giveUp: false, triedUvcUnlock: false, uvcUnlockWorked: false, lowLightFallback: false,
+      tried720: false, tried320: false, trial720: '', trial320: '', lowAutoSecs: 0, darkRawSecs: 0,
+      darkSecs: 0, briSteps: 0, gainEma: null, lumaSeq: 0, tunedAt: 0, settledAt: now,
+    });
+    return;
+  }
+  // OFF: undo everything so the plain 30 fps camera path is used again.
+  try { video.style.filter = ''; } catch { }
+  try { winEnhancer?.reset(); } catch { }
+  if (winPreview) winPreview.hidden = true;
+  winCam.liftActive = false; winCam.lut = null; winCam.scale = 1; winCam.appliedScale = 1; winCam.gainEma = null;
+  winCam.darkSecs = 0; winCam.lowAutoSecs = 0;
+  (async () => {
+    try {
+      if (winTrack) {
+        if (winCam.mode === 'manual') await revertWinToAuto(false);
+        const st = winTrack.getSettings?.() || {};
+        if (st.width !== 640 || (st.frameRate && st.frameRate > 31)) {
+          await winTrack.applyConstraints({ width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30, max: 30 } });
+        }
+        camInfo = `${winTrack.getSettings?.().width || 0}x${winTrack.getSettings?.().height || 0}@${Math.round(winTrack.getSettings?.().frameRate || 0)}`;
+      }
+    } catch { }
+  })();
+}
+
 function getDetectInput() {
   if (abState.detect || abState.enh) {
     const vw = video.videoWidth, vh = video.videoHeight;
@@ -1909,7 +1959,7 @@ function getDetectInput() {
   const vw = video.videoWidth, vh = video.videoHeight;
   if (!vw || !vh) return video;
 
-  if (WIN_QUALITY_MODE || SETTINGS.goodCamera) {
+  if (WIN_QUALITY_MODE || !SETTINGS.lowLight) {
     // Quality mode (or Good Camera toggle): zero WebGL enhancer, zero CPU LUT, zero CSS filter, zero-copy <video> on GPU at full camera resolution.
     if (video.style.filter) video.style.filter = '';
     if (winPreview && !winPreview.hidden) winPreview.hidden = true;
@@ -2070,7 +2120,7 @@ function processFrame() {
     const now = Math.max(lastDetectTs + 1, performance.now());
     lastDetectTs = now;
     if (PERF && !perfVideoFrame) { perfVideoFrame = true; rPerf('first video frame', `${video.videoWidth}x${video.videoHeight}`); }
-    if (!isMacPlatform) {
+    if (!isMacPlatform && lowLightOn()) {   // luma sampling only matters for the low-light pipeline
       const freq = (now - winCam.tunedAt < 1500 || winCam.lumaSeq < 10) ? 3 : 8;
       if ((winCam.lumaSeq++ % freq) === 0) measureWinLuma();
     }
@@ -2703,4 +2753,3 @@ function renderSelfTestPanel(elapsed) {
     applyAbCombo(first).then(() => startSelfTest(queue));
   });
 }
-

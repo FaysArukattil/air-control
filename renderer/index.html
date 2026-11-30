@@ -12,9 +12,9 @@
   <svg width="0" height="0" style="position:absolute;width:0;height:0;pointer-events:none" aria-hidden="true">
     <filter id="win-cam-lift" color-interpolation-filters="sRGB">
       <feComponentTransfer>
-        <feFuncR id="win-gamma-r" type="table" tableValues="0 1"/>
-        <feFuncG id="win-gamma-g" type="table" tableValues="0 1"/>
-        <feFuncB id="win-gamma-b" type="table" tableValues="0 1"/>
+        <feFuncR id="win-gamma-r" type="table" tableValues="0 1" />
+        <feFuncG id="win-gamma-g" type="table" tableValues="0 1" />
+        <feFuncB id="win-gamma-b" type="table" tableValues="0 1" />
       </feComponentTransfer>
     </filter>
   </svg>
@@ -24,6 +24,15 @@
     <div class="ambient-blob b3"></div>
   </div>
   <div class="app-shell">
+    <!-- Low-light toggle: Windows only, visible on every screen (live, practice, onboarding, gestures) -->
+    <button id="lowlight-corner" class="lowlight-corner glass glass-interactive" type="button" aria-pressed="false"
+      hidden title="Low-light mode: turn on in dim rooms or with a basic webcam">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" />
+      </svg>
+      <span>Low light</span><span class="lowlight-state" id="lowlight-state">OFF</span>
+    </button>
     <!-- Top Header (hidden initially and on Onboarding & Practice) -->
     <header class="topbar glass hidden" id="topbar">
       <div class="brand">
@@ -34,9 +43,12 @@
       </div>
 
       <div class="top-actions magnify-group">
-        <button class="corner-pill glass glass-interactive magnify" id="goto-practice" type="button" title="Run interactive walkthrough">Practice</button>
-        <button class="corner-pill accent glass glass-interactive magnify" id="goto-gestures" type="button" title="Browse gesture animations">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <button class="corner-pill glass glass-interactive magnify" id="goto-practice" type="button"
+          title="Run interactive walkthrough">Practice</button>
+        <button class="corner-pill accent glass glass-interactive magnify" id="goto-gestures" type="button"
+          title="Browse gesture animations">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <polygon points="5 3 19 12 5 21 5 3" />
           </svg>
           <span>Gestures</span>
@@ -47,17 +59,20 @@
     <!-- VIEW 0: ONBOARDING SCREEN -->
     <section id="view-onboarding" class="view onboarding-view">
       <div class="onboard-shell">
-        <button type="button" id="onboard-hero-btn" class="onboard-hero-icon glass-interactive magnify anim-step anim-s1" aria-label="Air Control">
+        <button type="button" id="onboard-hero-btn"
+          class="onboard-hero-icon glass-interactive magnify anim-step anim-s1" aria-label="Air Control">
           <img src="/renderer/assets/icon.png" alt="Air Control" width="80" height="80" class="onboard-app-icon">
         </button>
 
         <header class="onboard-header">
           <h1 class="onboard-title anim-step anim-s2" id="onboard-title" tabindex="0">Air Control</h1>
-          <p class="onboard-subtitle anim-step anim-s3" id="onboard-subtitle" tabindex="0">Touchless control for your computer.</p>
+          <p class="onboard-subtitle anim-step anim-s3" id="onboard-subtitle" tabindex="0">Touchless control for your
+            computer.</p>
         </header>
 
         <div class="onboard-actions anim-step anim-s4">
-          <button id="onboard-start" class="cta-primary glass glass-interactive magnify" type="button">Get Started</button>
+          <button id="onboard-start" class="cta-primary glass glass-interactive magnify" type="button">Get
+            Started</button>
         </div>
       </div>
     </section>
@@ -94,17 +109,20 @@
             <output class="ctrl-sens-val" id="sensitivity-val">0.75×</output>
           </div>
           <div class="ios-sens-bar">
-            <button type="button" class="ios-step-btn glass glass-interactive" id="sens-dec" aria-label="Decrease sensitivity">−</button>
+            <button type="button" class="ios-step-btn glass glass-interactive" id="sens-dec"
+              aria-label="Decrease sensitivity">−</button>
             <div class="ctrl-slider-wrap ios-slider" id="sens-slider-wrap">
               <div class="ios-slider-track" aria-hidden="true">
                 <div class="ios-slider-fill">
                   <span class="ios-slider-knob"></span>
                 </div>
               </div>
-              <input id="sensitivity" type="range" min="0.3" max="2.5" step="0.05" value="0.75" aria-label="Cursor sensitivity">
+              <input id="sensitivity" type="range" min="0.3" max="2.5" step="0.05" value="0.75"
+                aria-label="Cursor sensitivity">
               <span class="slider-bubble glass-strong" id="sensitivity-bubble" aria-hidden="true">0.75×</span>
             </div>
-            <button type="button" class="ios-step-btn glass glass-interactive" id="sens-inc" aria-label="Increase sensitivity">+</button>
+            <button type="button" class="ios-step-btn glass glass-interactive" id="sens-inc"
+              aria-label="Increase sensitivity">+</button>
           </div>
         </div>
 
@@ -132,17 +150,21 @@
           </span>
         </label>
 
-         <label class="ctrl-row ctrl-toggle-row glass-interactive" for="good-camera" id="good-camera-row" style="display:none">
-           <span class="ctrl-label">Low-light boost &amp; auto-tune <span style="font-size:0.75em;opacity:0.65;display:block;margin-top:1px">Keep on for dim/basic webcams. Turn off in a bright room or HD camera.</span></span>
-           <span class="apple-switch">
-             <input id="good-camera" type="checkbox" checked>
-             <span class="apple-switch-track"></span>
-           </span>
-         </label>
+        <label class="ctrl-row ctrl-toggle-row glass-interactive" for="good-camera" id="good-camera-row"
+          style="display:none">
+          <span class="ctrl-label">Low-light mode <span
+              style="font-size:0.75em;opacity:0.65;display:block;margin-top:1px">Off = fast 30 fps normal camera. Turn
+              on for dim rooms or basic webcams (uses more power).</span></span>
+          <span class="apple-switch">
+            <input id="good-camera" type="checkbox">
+            <span class="apple-switch-track"></span>
+          </span>
+        </label>
 
         <button type="button" class="ctrl-row ctrl-action-row glass-interactive" id="reset-settings">
           <span class="ctrl-action-label">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+              stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
               <path d="M3 3v5h5" />
             </svg>
@@ -157,13 +179,15 @@
         <span aria-hidden="true">·</span>
         <button type="button" class="support-link" id="toggle-logs" title="Show/hide live logs from start">Logs</button>
         <span aria-hidden="true">·</span>
-        <button type="button" class="support-link" id="copy-logs" title="Copy full start-to-end diagnostic JSON">Copy Logs</button>
+        <button type="button" class="support-link" id="copy-logs" title="Copy full start-to-end diagnostic JSON">Copy
+          Logs</button>
         <span aria-hidden="true">·</span>
         <button type="button" class="support-link" id="support-chai">☕ Buy me a chai</button>
       </div>
       <div id="win-diag" class="win-diag"></div>
 
-      <div id="log-panel" class="glass" hidden style="width:min(100%,426px);margin:4px auto 0;padding:10px 12px;border-radius:14px;font-size:11px;color:var(--text-sec);">
+      <div id="log-panel" class="glass" hidden
+        style="width:min(100%,426px);margin:4px auto 0;padding:10px 12px;border-radius:14px;font-size:11px;color:var(--text-sec);">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
           <strong style="color:var(--text);font-size:11.5px;">Live Logs (start → now)</strong>
           <div style="display:flex;gap:8px;">
@@ -171,7 +195,8 @@
             <button type="button" class="support-link" id="hide-logs">Hide</button>
           </div>
         </div>
-        <pre id="log-stream" style="margin:0;max-height:160px;overflow-y:auto;white-space:pre-wrap;word-break:break-word;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:10px;line-height:1.4;color:var(--text-sec);"></pre>
+        <pre id="log-stream"
+          style="margin:0;max-height:160px;overflow-y:auto;white-space:pre-wrap;word-break:break-word;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:10px;line-height:1.4;color:var(--text-sec);"></pre>
       </div>
     </main>
 
@@ -205,7 +230,8 @@
       <div class="practice-footer">
         <div class="practice-feedback" id="practice-feedback">Move your hand to begin…</div>
         <div class="prac-nav-btns magnify-group">
-          <button id="prac-prev" class="btn ghost prac-nav-btn glass glass-interactive magnify" type="button">Back</button>
+          <button id="prac-prev" class="btn ghost prac-nav-btn glass glass-interactive magnify"
+            type="button">Back</button>
           <button id="prac-next" class="btn primary prac-nav-btn glass-interactive magnify" type="button">Next</button>
         </div>
       </div>
@@ -216,7 +242,8 @@
       <div class="section-head">
         <span class="section-title">All Gestures</span>
         <div class="magnify-group" style="display:flex;gap:10px;">
-          <button class="link-btn glass glass-interactive magnify" id="gallery-practice" type="button">Open Simulator</button>
+          <button class="link-btn glass glass-interactive magnify" id="gallery-practice" type="button">Open
+            Simulator</button>
           <button class="link-btn glass glass-interactive magnify" id="gestures-back" type="button">Back</button>
         </div>
       </div>
@@ -229,7 +256,8 @@
     <span class="v-cursor-halo" aria-hidden="true"></span>
     <span class="v-cursor-ripple" aria-hidden="true"></span>
     <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
-      <path id="v-cursor-path" d="M5.2 2.6L18.4 13.8l-5.7.8 2.9 5.9-2.2 1.1-2.9-5.9-5.3 4.3V2.6z" fill="#111216" stroke="#ffffff" stroke-width="1.55" stroke-linejoin="round"/>
+      <path id="v-cursor-path" d="M5.2 2.6L18.4 13.8l-5.7.8 2.9 5.9-2.2 1.1-2.9-5.9-5.3 4.3V2.6z" fill="#111216"
+        stroke="#ffffff" stroke-width="1.55" stroke-linejoin="round" />
     </svg>
   </div>
 
@@ -241,13 +269,15 @@
           <span class="coach-badge glass" id="spot-badge">Gesture</span>
           <h2 id="spot-title">Gesture Name</h2>
         </div>
-        <button id="spot-close" class="icon-btn glass glass-interactive magnify" type="button" aria-label="Close">✕</button>
+        <button id="spot-close" class="icon-btn glass glass-interactive magnify" type="button"
+          aria-label="Close">✕</button>
       </div>
       <div class="spotlight-stage"><canvas id="spot-canvas" data-hand-gesture="move"></canvas></div>
       <p id="spot-detail" style="margin:0;font-size:13px;color:var(--text);line-height:1.45;"></p>
       <p id="spot-tip" class="spot-tip glass"></p>
       <div style="display:flex;justify-content:flex-end;gap:8px;">
-        <button id="spot-practice" class="btn primary glass-interactive magnify" type="button">Practice This Gesture</button>
+        <button id="spot-practice" class="btn primary glass-interactive magnify" type="button">Practice This
+          Gesture</button>
       </div>
     </div>
   </div>
