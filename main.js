@@ -1,5 +1,5 @@
 // Electron main process: window, local static server, and the OS input bridge (nut.js).
-const { app, BrowserWindow, ipcMain, session, systemPreferences, dialog, screen: eScreen, shell, powerSaveBlocker, clipboard } = require('electron');
+const { app, BrowserWindow, ipcMain, session, systemPreferences, dialog, screen: eScreen, shell, powerSaveBlocker, clipboard, globalShortcut } = require('electron');
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -642,7 +642,12 @@ if (process.platform === 'win32') {
   }
 }
 process.on('SIGTERM', () => { releaseIfDown(); app.exit(0); });
-app.whenReady().then(createWindow);
+app.whenReady().then(async () => {
+  await createWindow();
+  // Global panic switch: works even when the hand is steering the real cursor and you cannot click the app.
+  try { globalShortcut.register('CommandOrControl+Alt+X', () => { if (win && !win.isDestroyed()) win.webContents.send('toggle-tracking'); }); } catch { }
+});
+app.on('will-quit', () => { try { globalShortcut.unregisterAll(); } catch { } });
 app.on('before-quit', () => {
   releaseIfDown();
   if (powerBlockerId !== null) { powerSaveBlocker.stop(powerBlockerId); powerBlockerId = null; }

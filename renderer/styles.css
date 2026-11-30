@@ -2299,10 +2299,6 @@ input:focus-visible,
 
 /* ---------- Low-light corner toggle (Windows, always visible) ---------- */
 .lowlight-corner {
-  position: fixed;
-  left: 12px;
-  bottom: 12px;
-  z-index: 200;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -2341,4 +2337,43 @@ input:focus-visible,
 .lowlight-corner.on .lowlight-state {
   background: #ffd60a;
   color: #111216;
+}
+
+.corner-dock {
+  position: fixed;
+  left: 12px;
+  bottom: 12px;
+  z-index: 200;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.track-corner.stopped {
+  color: #30d158;
+  opacity: 1;
+}
+
+.track-corner:not(.stopped) {
+  color: #ff453a;
+}
+
+/* ---------- Adaptive light UI: switched on automatically when the machine is struggling ---------- */
+.perf-lite *,
+.perf-lite *::before,
+.perf-lite *::after {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  animation-duration: 0.001s !important;
+  transition-duration: 0.08s !important;
+}
+
+.perf-lite .glass,
+.perf-lite .glass-strong {
+  background: rgba(30, 33, 44, 0.94) !important;
+  box-shadow: none !important;
+}
+
+.perf-lite .ambient-bg {
+  display: none !important;
 }

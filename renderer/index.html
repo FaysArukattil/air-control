@@ -25,14 +25,24 @@
   </div>
   <div class="app-shell">
     <!-- Low-light toggle: Windows only, visible on every screen (live, practice, onboarding, gestures) -->
-    <button id="lowlight-corner" class="lowlight-corner glass glass-interactive" type="button" aria-pressed="false"
-      hidden title="Low-light mode: turn on in dim rooms or with a basic webcam">
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" />
-      </svg>
-      <span>Low light</span><span class="lowlight-state" id="lowlight-state">OFF</span>
-    </button>
+    <div class="corner-dock">
+      <button id="track-corner" class="lowlight-corner track-corner glass glass-interactive" type="button"
+        aria-pressed="false" title="Stop / start all tracking and mouse control (Ctrl+Alt+X)">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <rect x="6" y="5" width="4" height="14" rx="1" />
+          <rect x="14" y="5" width="4" height="14" rx="1" />
+        </svg>
+        <span id="track-label">Stop tracking</span>
+      </button>
+      <button id="lowlight-corner" class="lowlight-corner glass glass-interactive" type="button" aria-pressed="false"
+        hidden title="Low-light mode: turn on in dim rooms or with a basic webcam">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+          stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" />
+        </svg>
+        <span>Low light</span><span class="lowlight-state" id="lowlight-state">OFF</span>
+      </button>
+    </div>
     <!-- Top Header (hidden initially and on Onboarding & Practice) -->
     <header class="topbar glass hidden" id="topbar">
       <div class="brand">

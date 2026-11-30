@@ -1522,6 +1522,38 @@ function ensureTracker() {
   return trackerPromise;
 }
 
+// ---------- master tracking switch (Stop / Start tracking) ----------
+function syncTrackingUI() {
+  const b = $('track-corner');
+  if (!b) return;
+  b.classList.toggle('stopped', trackingPaused);
+  b.setAttribute('aria-pressed', trackingPaused ? 'true' : 'false');
+  const t = $('track-label'); if (t) t.textContent = trackingPaused ? 'Start tracking' : 'Stop tracking';
+}
+function setTrackingPaused(pause) {
+  pause = !!pause;
+  if (pause === trackingPaused) return;
+  trackingPaused = pause;
+  if (pause) {
+    try { bridge.send({ type: 'up' }); } catch { }            // release any held mouse button
+    try { bridge.setTrackingActive?.(false); } catch { }
+    try { video.srcObject?.getTracks().forEach((t) => t.stop()); video.srcObject = null; } catch { }   // camera off
+    winTrack = null; winCaps = null;
+    handCursorActive = false; syncVirtualCursor();
+    try { ctx.clearRect(0, 0, canvas.width, canvas.height); pipCtx.clearRect(0, 0, pipCanvas.width, pipCanvas.height); } catch { }
+    try { video.style.filter = ''; winEnhancer?.reset(); if (winPreview) winPreview.hidden = true; } catch { }
+    msg('Tracking stopped. Camera is off and the mouse is no longer controlled.');
+  } else {
+    lastVideoTime = -1; frameSkipCtr = 0;
+    trackerPromise = null;       // re-open the camera; the model stays loaded
+    ensureTracker();
+  }
+  syncTrackingUI();
+}
+$('track-corner')?.addEventListener('click', () => setTrackingPaused(!trackingPaused));
+window.air?.onToggleTracking?.(() => setTrackingPaused(!trackingPaused));   // global hotkey Ctrl+Alt+X
+syncTrackingUI();
+
 async function start() {
   let onboarded = PERF_LIVE;
   if (!onboarded) onboarded = await isOnboarded();
@@ -1571,6 +1603,9 @@ function startCamFpsCounter() {
   const cb = () => { camFrameCount++; video.requestVideoFrameCallback(cb); };
   video.requestVideoFrameCallback(cb);
 }
+let trackingPaused = false;                 // master stop: no camera, no detection, no mouse control
+let frameSkip = 1, frameSkipCtr = 0;        // adaptive load governor: 1 = every camera frame, 2 = every other frame
+let perfLite = false;                       // adaptive light UI (no blur / animated background) on slow machines
 const winStats = { t0: performance.now(), frames: 0, detSum: 0, lowSecs: 0, shownHint: false };
 
 function snapCap(cap, v) {
@@ -2079,6 +2114,14 @@ function updateWinStats(detectDt, now) {
   } else if (activeDelegate === 'GPU' && !gpuSwapStarted && winStats.frames >= 5 && fps < 18 && avg > 42) {
     maybeSwitchSlowGpuToCpu(avg);
   }
+  // Adaptive governor: keeps the UI responsive on any laptop (iGPU, old CPU, hybrid GPU).
+  if (avg >= 27 && frameSkip < 2) { frameSkip = 2; pushTimeline(`governor: detect ${avg.toFixed(0)}ms -> track every 2nd frame`); }
+  else if (avg > 0 && avg <= 17 && frameSkip > 1) { frameSkip = 1; pushTimeline('governor: back to every frame'); }
+  if (!perfLite && winStats.frames > 5 && (avg >= 16 || (fps > 0 && fps < 24))) {
+    perfLite = true;
+    document.documentElement.classList.add('perf-lite');
+    pushTimeline(`governor: light UI on (detect ${avg.toFixed(0)}ms, ${fps}fps)`);
+  }
   const lowFpsThr = WIN_QUALITY_MODE ? 10 : 18;
   winStats.lowSecs = (fps > 0 && fps < lowFpsThr) ? winStats.lowSecs + 1 : 0;
   if (winStats.lowSecs >= 2 && !lowFpsMode) {
@@ -2114,9 +2157,11 @@ function updateWinStats(detectDt, now) {
 }
 
 function processFrame() {
+  if (trackingPaused) return;
   lastLoopAt = performance.now();
   if (video.readyState >= 2 && video.currentTime !== lastVideoTime) {
     lastVideoTime = video.currentTime;
+    if (frameSkip > 1 && (++frameSkipCtr % frameSkip) !== 0) return;   // governor: leave the main thread some air
     const now = Math.max(lastDetectTs + 1, performance.now());
     lastDetectTs = now;
     if (PERF && !perfVideoFrame) { perfVideoFrame = true; rPerf('first video frame', `${video.videoWidth}x${video.videoHeight}`); }
