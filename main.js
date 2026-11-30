@@ -77,7 +77,11 @@ function startServer() {
         fs.createReadStream(file).pipe(res);
       });
     });
-    server.listen(0, '127.0.0.1', () => resolve(server.address().port));   // loopback only
+    // Fixed port = stable origin, so localStorage (settings, GPU/CPU choice, camera state) survives restarts.
+    // If the port is already taken, fall back to a random one (the app still works, but settings won't carry over that session).
+    server.on('listening', () => resolve(server.address().port));
+    server.once('error', () => server.listen(0, '127.0.0.1'));
+    server.listen(47615, '127.0.0.1');   // loopback only
   });
 }
 
@@ -602,11 +606,6 @@ ipcMain.on('tracking-active', (_e, active) => {
   if (active && powerBlockerId === null) powerBlockerId = powerSaveBlocker.start('prevent-app-suspension');
   else if (!active && powerBlockerId !== null) { powerSaveBlocker.stop(powerBlockerId); powerBlockerId = null; }
 });
-// Fixed port = stable origin, so localStorage (settings, GPU/CPU choice, camera state) survives restarts.
-// If the port is already taken, fall back to a random one (the app still works, but settings won't carry over that session).
-server.on('listening', () => resolve(server.address().port));
-server.once('error', () => server.listen(0, '127.0.0.1'));
-server.listen(47615, '127.0.0.1');   // loopback only
 // Onboarding flag lives in userData (survives restarts; localStorage doesn't because the server port changes every launch)
 const onboardFile = () => path.join(app.getPath('userData'), 'onboarded-v2.flag');
 ipcMain.handle('onboard-get', () => { try { return fs.existsSync(onboardFile()); } catch { return false; } });

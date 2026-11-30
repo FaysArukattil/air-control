@@ -21,6 +21,9 @@ const rPerf = (label, extra = '') => { if (PERF) bridge.perf?.(label, extra); };
 rPerf('DOM ready');
 let screenSize = { w: screen.width, h: screen.height };
 let engine = null, landmarker = null, nutOk = true;
+let trackingPaused = false;                 // master stop: no camera, no detection, no mouse control
+let frameSkip = 1, frameSkipCtr = 0;        // adaptive load governor: 1 = every camera frame, 2 = every other frame
+let perfLite = false;                       // adaptive light UI (no blur / animated background) on slow machines
 let activeView = 'live'; // 'onboarding' | 'live' | 'practice' | 'gestures'
 
 // ---------- settings (persisted) ----------
@@ -1603,9 +1606,6 @@ function startCamFpsCounter() {
   const cb = () => { camFrameCount++; video.requestVideoFrameCallback(cb); };
   video.requestVideoFrameCallback(cb);
 }
-let trackingPaused = false;                 // master stop: no camera, no detection, no mouse control
-let frameSkip = 1, frameSkipCtr = 0;        // adaptive load governor: 1 = every camera frame, 2 = every other frame
-let perfLite = false;                       // adaptive light UI (no blur / animated background) on slow machines
 const winStats = { t0: performance.now(), frames: 0, detSum: 0, lowSecs: 0, shownHint: false };
 
 function snapCap(cap, v) {
