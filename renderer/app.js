@@ -26,7 +26,21 @@ let activeView = 'live'; // 'onboarding' | 'live' | 'practice' | 'gestures'
 // ---------- settings (persisted) ----------
 const KEY = 'air-control-settings-v7';
 const ONBOARD_KEY = 'air-control-onboarded-v2';
-const DEFAULT_SETTINGS = { sensitivity: 0.75, pin: true, soundGesture: true, brightnessGesture: true, goodCamera: false };
+async function isOnboarded() {
+  try { if (bridge.getOnboarded && await bridge.getOnboarded()) return true; } catch { }
+  try { return !!localStorage.getItem(ONBOARD_KEY); } catch { return false; }
+}
+function markOnboarded() {
+  try { bridge.setOnboarded?.(); } catch { }
+  try { localStorage.setItem(ONBOARD_KEY, '1'); } catch { }
+}
+// Makes Practice behave exactly like it does for a first-time user
+function resetOnboarding() {
+  clearAutoAdvance();
+  pracIdx = 0;
+  pracDone.fill(false);
+  resetSimState();
+} const DEFAULT_SETTINGS = { sensitivity: 0.75, pin: true, soundGesture: true, brightnessGesture: true, goodCamera: false };
 const SETTINGS = { ...DEFAULT_SETTINGS };
 try {
   const saved = JSON.parse(localStorage.getItem(KEY) || '{}');
@@ -209,10 +223,9 @@ function setView(view) {
   }
   wakeHandAnimations();
 }
-
-$('goto-practice').onclick = () => { pracIdx = 0; resetSimState(); setView('practice'); };
+$('goto-practice').onclick = () => { resetOnboarding(); setView('practice'); };
 $('goto-gestures').onclick = () => setView('gestures');
-$('gallery-practice').onclick = () => { pracIdx = 0; resetSimState(); setView('practice'); };
+$('gallery-practice').onclick = () => { resetOnboarding(); setView('practice'); };
 
 // ---------- onboarding ----------
 $('onboard-hero-btn')?.addEventListener('click', () => openSpotlight('move'));
@@ -220,13 +233,9 @@ $('onboard-title')?.addEventListener('click', () => openSpotlight('move'));
 $('onboard-subtitle')?.addEventListener('click', () => openSpotlight('move'));
 
 $('onboard-start').onclick = () => {
-  try { localStorage.setItem(ONBOARD_KEY, '1'); } catch { }
-  pracIdx = 0;
-  pracDone.fill(false);
-  resetSimState();
+  resetOnboarding();
   setView('practice');
 };
-
 // ---------- gesture gallery & spotlight modal ----------
 const CHALLENGE_INDEX_BY_GESTURE = { move: 0, clutch: 1, click: 2, rclick: 3, volume: 4, brightness: 5, reels: 6 };
 let spotlightGestureId = 'move';
@@ -279,7 +288,6 @@ function buildGestureGallery() {
 $('spot-close').onclick = () => $('spotlight-modal').classList.remove('open');
 $('spotlight-modal').onclick = (e) => { if (e.target === $('spotlight-modal')) $('spotlight-modal').classList.remove('open'); };
 $('spot-practice').onclick = () => {
-  try { localStorage.setItem(ONBOARD_KEY, '1'); } catch { }
   $('spotlight-modal').classList.remove('open');
   pracIdx = CHALLENGE_INDEX_BY_GESTURE[spotlightGestureId] ?? 0;
   resetSimState();
@@ -395,7 +403,7 @@ function scheduleAdvance() {
       pracIdx++;
       renderChallenge();
     } else {
-      setView('live');
+      finishPractice();
     }
   }, 1150);
 }
@@ -968,7 +976,7 @@ window.addEventListener('mousemove', (e) => {
 });
 
 function finishPractice() {
-  try { localStorage.setItem(ONBOARD_KEY, '1'); } catch { }
+  markOnboarded();
   clearAutoAdvance();
   setView('live');
   ensureTracker();
@@ -1403,13 +1411,13 @@ function ensureTracker() {
         const winConstraints = (abCamParts && abCamParts.length === 2 && abCamParts[0] > 0)
           ? [{ width: { ideal: abCamParts[0] }, height: { ideal: abCamParts[1] }, frameRate: { ideal: 30 } }, true]
           : WIN_QUALITY_MODE
-          ? [
+            ? [
               { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
               { width: { ideal: 960 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
               { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } },
               true,
             ]
-          : [
+            : [
               { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 60, min: 20 } },
               { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30, min: 15 } },
               { width: { ideal: 640 }, height: { ideal: 480 } },
@@ -1430,14 +1438,14 @@ function ensureTracker() {
             if (rgb) {
               const rgbConstraints = WIN_QUALITY_MODE
                 ? [
-                    { deviceId: { exact: rgb.deviceId }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
-                    { deviceId: { exact: rgb.deviceId }, width: { ideal: 960 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
-                    { deviceId: { exact: rgb.deviceId }, width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } },
-                    { deviceId: { exact: rgb.deviceId } },
-                  ]
+                  { deviceId: { exact: rgb.deviceId }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
+                  { deviceId: { exact: rgb.deviceId }, width: { ideal: 960 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
+                  { deviceId: { exact: rgb.deviceId }, width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } },
+                  { deviceId: { exact: rgb.deviceId } },
+                ]
                 : [
-                    { deviceId: { exact: rgb.deviceId }, width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } },
-                  ];
+                  { deviceId: { exact: rgb.deviceId }, width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } },
+                ];
               let s2 = null;
               for (const v of rgbConstraints) {
                 try { s2 = await navigator.mediaDevices.getUserMedia({ video: v, audio: false }); break; }
@@ -1499,7 +1507,7 @@ function ensureTracker() {
 
 async function start() {
   let onboarded = PERF_LIVE;
-  try { if (!onboarded) onboarded = !!localStorage.getItem(ONBOARD_KEY); } catch { }
+  if (!onboarded) onboarded = await isOnboarded();
   setView(onboarded ? 'live' : 'onboarding');
 
   if (!onboarded) {
@@ -2695,3 +2703,4 @@ function renderSelfTestPanel(elapsed) {
     applyAbCombo(first).then(() => startSelfTest(queue));
   });
 }
+
